@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import type { ServerConfig } from "./config.js";
-import { assertAllowedPath, isPathInsideRoot } from "./roots.js";
+import { assertAllowedPath, assertAllowedPathOrExactRoot, isPathInsideRoot } from "./roots.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -37,8 +37,13 @@ export async function createManagedWorktree(input: {
   sourcePath: string;
   baseRef?: string;
   config: ServerConfig;
+  exactSourceRoots?: readonly string[];
 }): Promise<ManagedWorktree> {
-  const sourcePath = assertAllowedPath(input.sourcePath, input.config.allowedRoots);
+  const sourcePath = assertAllowedPathOrExactRoot(
+    input.sourcePath,
+    input.config.allowedRoots,
+    input.exactSourceRoots ?? [],
+  );
 
   try {
     const sourceStats = await stat(sourcePath);
@@ -56,7 +61,11 @@ export async function createManagedWorktree(input: {
     );
   }
 
-  const sourceRoot = await resolveGitRoot(sourcePath, input.config.allowedRoots);
+  const sourceRoot = await resolveGitRoot(
+    sourcePath,
+    input.config.allowedRoots,
+    input.exactSourceRoots ?? [],
+  );
   const baseRef = input.baseRef ?? "HEAD";
   const baseSha = await resolveBaseCommit(sourceRoot, baseRef);
   const dirtySource = (await git(["status", "--porcelain=v1"], sourceRoot)).trim().length > 0;
@@ -90,10 +99,14 @@ export async function createManagedWorktree(input: {
   };
 }
 
-async function resolveGitRoot(path: string, allowedRoots: string[]): Promise<string> {
+async function resolveGitRoot(
+  path: string,
+  allowedRoots: string[],
+  exactRoots: readonly string[],
+): Promise<string> {
   try {
     const output = await git(["rev-parse", "--show-toplevel"], path);
-    return await assertGitRootAllowed(output.trim(), allowedRoots);
+    return await assertGitRootAllowed(output.trim(), allowedRoots, exactRoots);
   } catch (error) {
     if (isGitUnavailable(error)) {
       throw new GitWorktreeError(
@@ -109,9 +122,13 @@ async function resolveGitRoot(path: string, allowedRoots: string[]): Promise<str
   }
 }
 
-async function assertGitRootAllowed(gitRoot: string, allowedRoots: string[]): Promise<string> {
+async function assertGitRootAllowed(
+  gitRoot: string,
+  allowedRoots: string[],
+  exactRoots: readonly string[],
+): Promise<string> {
   try {
-    return assertAllowedPath(gitRoot, allowedRoots);
+    return assertAllowedPathOrExactRoot(gitRoot, allowedRoots, exactRoots);
   } catch {
     const canonicalGitRoot = await realpath(gitRoot);
     for (const allowedRoot of allowedRoots) {
@@ -124,7 +141,7 @@ async function assertGitRootAllowed(gitRoot: string, allowedRoots: string[]): Pr
       return assertAllowedPath(logicalGitRoot, allowedRoots);
     }
 
-    return assertAllowedPath(canonicalGitRoot, allowedRoots);
+    return assertAllowedPathOrExactRoot(canonicalGitRoot, allowedRoots, exactRoots);
   }
 }
 
