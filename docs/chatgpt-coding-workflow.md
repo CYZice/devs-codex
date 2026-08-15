@@ -163,6 +163,27 @@ such as `rg`, `find`, and `ls` for search and directory inspection.
 
 Use `DEVSPACE_TOOL_MODE=full` to restore dedicated search and directory tools.
 
+For a read-only ChatGPT surface that delegates all file changes to the matched
+Codex Desktop/TUI thread, use `DEVSPACE_TOOL_MODE=readonly`. This exposes
+workspace inspection, change review, and the Codex bridge tools, but hides
+`write`, `edit`, `apply_patch`, `bash`, `exec_command`, and `write_stdin`.
+
+The Codex bridge tools are available in every tool mode:
+
+- `codex_list_recent_threads` calls global `thread/list` without a cwd filter
+  and returns the latest 20 thread IDs and project cwd values by default.
+- `codex_recent_context` reads by `threadId`, by an opened workspace's exact
+  root, or from the globally latest active thread, in that order.
+- `codex_send_message` resumes an existing `threadId` and starts a turn without
+  overriding its cwd, sandbox, permissions, or approval policy.
+- `codex_turn_status` reports `running`, `completed`,
+  `waiting_for_approval`, or `failed` for a thread turn.
+
+An exact cwd returned by the current Codex `thread/list` response may be opened
+as a checkout workspace even when it is outside configured allowed roots. This
+trust applies only to that exact directory: it does not allow its parent,
+children, user home, or drive root, and it is never persisted to Allowed Roots.
+
 The experimental Codex-style surface is enabled with
 `DEVSPACE_TOOL_MODE=codex`. It exposes:
 
