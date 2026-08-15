@@ -1053,7 +1053,7 @@ export function createMcpServer(
     {
       title: "Read recent Codex context",
       description:
-        "Read recent normal user and Codex messages. With threadId, read that thread. With only workspaceId, select the latest thread whose cwd exactly matches workspace.root. With neither, read the globally most recently active thread. Reasoning, internal tool events, and large logs are omitted.",
+        "Read recent normal user and Codex messages, merging persisted history with live messages observed from turns started through this DevCodex server. With threadId, read that thread. With only workspaceId, select the latest thread whose cwd exactly matches workspace.root. With neither, read the globally most recently active thread. Reasoning, internal tool events, and large logs are omitted.",
       inputSchema: {
         threadId: z.string().optional().describe("Codex thread ID. Takes precedence over workspaceId."),
         workspaceId: z.string().optional().describe(workspaceIdDescription),
@@ -1142,7 +1142,7 @@ export function createMcpServer(
     {
       title: "Send message to Codex",
       description:
-        "Forward an explicitly user-confirmed prompt to one existing Codex thread. The tool calls thread/resume and turn/start for that threadId, without overriding cwd, sandbox, permissions, approvalPolicy, or other thread settings. It never creates a DevSpace-managed agent session and never auto-approves Codex approval requests.",
+        "Forward an explicitly user-confirmed prompt to one existing Codex thread. The tool calls thread/resume and then turn/start only when that thread has no active turn. It does not override cwd, sandbox, permissions, approvalPolicy, or other thread settings, never creates a DevSpace-managed agent session, and never auto-approves Codex approval requests.",
       inputSchema: {
         threadId: z.string().describe("Existing Codex thread ID returned by codex_list_recent_threads."),
         message: z
@@ -1210,7 +1210,7 @@ export function createMcpServer(
     {
       title: "Check Codex turn status",
       description:
-        "Read the current status of a Codex turn by threadId. Omit turnId to inspect the latest turn. Status is normalized to running, completed, waiting_for_approval, or failed.",
+        "Read the current status of a Codex turn by threadId. Omit turnId to inspect the latest turn. Status is normalized to running, completed, waiting_for_approval, or failed. Approval status is assigned to a turn only from an approval request carrying that turnId; a separate threadHasPendingApproval flag reports thread-level uncertainty.",
       inputSchema: {
         threadId: z.string().describe("Codex thread ID."),
         turnId: z
@@ -1224,6 +1224,7 @@ export function createMcpServer(
         turnId: z.string().optional(),
         status: z.enum(["running", "completed", "waiting_for_approval", "failed"]).optional(),
         error: z.string().optional(),
+        threadHasPendingApproval: z.boolean(),
       },
       _meta: {},
       annotations: {
@@ -1238,12 +1239,20 @@ export function createMcpServer(
       try {
         const current = await codexRecentContext.readTurnStatus(threadId, turnId);
         const result = !current.turn
-            ? `No${turnId ? ` matching turn ${turnId}` : " turn"} found in Codex thread ${threadId}.`
+            ? [
+                `No${turnId ? ` matching turn ${turnId}` : " turn"} found in Codex thread ${threadId}.`,
+                current.threadHasPendingApproval
+                  ? "This thread has a pending approval whose turn could not be identified."
+                  : undefined,
+              ].filter((line): line is string => Boolean(line)).join("\n")
             : [
                 `Codex thread: ${current.thread.name ?? current.thread.preview ?? current.thread.threadId}`,
                 `Thread ID: ${current.thread.threadId}`,
                 current.turn.turnId ? `Turn ID: ${current.turn.turnId}` : undefined,
                 `Status: ${current.turn.status}`,
+                current.threadHasPendingApproval && current.turn.status !== "waiting_for_approval"
+                  ? "Thread approval: pending for another or unknown turn"
+                  : undefined,
                 current.turn.error ? `Error: ${current.turn.error}` : undefined,
               ].filter((line): line is string => Boolean(line)).join("\n");
         logToolCall(config, {
@@ -1260,6 +1269,7 @@ export function createMcpServer(
             turnId: current.turn?.turnId,
             status: current.turn?.status,
             error: current.turn?.error,
+            threadHasPendingApproval: current.threadHasPendingApproval,
           },
         };
       } catch (error) {

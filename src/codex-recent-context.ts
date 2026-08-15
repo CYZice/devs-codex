@@ -45,8 +45,20 @@ export interface CodexAppServerApi {
   resumeThread(threadId: string): Promise<unknown>;
   startTurn(input: { threadId: string; items: Array<{ type: "text"; text: string }> }): Promise<unknown>;
   getObservedTurn(threadId: string, turnId?: string): CodexObservedTurn | undefined;
+  getObservedTurns(threadId: string): CodexObservedTurn[];
   isWaitingForApproval(threadId: string, turnId?: string): boolean;
+  hasPendingApproval(threadId: string): boolean;
   close(): Promise<void>;
+}
+
+export class CodexThreadBusyError extends Error {
+  constructor(threadId: string, turnId?: string) {
+    super(
+      `Codex thread ${threadId} already has an active turn${turnId ? ` (${turnId})` : ""}. ` +
+        "Wait for it to complete or resolve its pending approval before sending another message.",
+    );
+    this.name = "CodexThreadBusyError";
+  }
 }
 
 export function normalizeWorkspacePath(value: string): string {
@@ -101,6 +113,7 @@ export function formatRecentContext(context: CodexRecentContextResult): string {
   ].filter((line): line is string => Boolean(line));
   const turns = context.turns.flatMap((turn, index) => [
     `Turn ${index + 1}:`,
+    turn.status ? `Status: ${turn.status}` : undefined,
     turn.user ? `User: ${turn.user}` : undefined,
     turn.agent ? `Codex: ${turn.agent}` : undefined,
   ].filter((line): line is string => Boolean(line)));
@@ -142,7 +155,11 @@ export class CodexRecentContextService {
       return {
         cwd: thread.cwd,
         thread,
-        turns: extractRecentTurns(read, input.maxTurns ?? 2),
+        turns: mergeRecentTurns(
+          extractRecentTurns(read, Number.MAX_SAFE_INTEGER),
+          this.client.getObservedTurns(thread.threadId),
+          input.maxTurns ?? 2,
+        ),
       };
     }
 
@@ -156,13 +173,31 @@ export class CodexRecentContextService {
     return {
       cwd: thread.cwd ?? input.cwd,
       thread,
-      turns: extractRecentTurns(read, input.maxTurns ?? 2),
+      turns: mergeRecentTurns(
+        extractRecentTurns(read, Number.MAX_SAFE_INTEGER),
+        this.client.getObservedTurns(thread.threadId),
+        input.maxTurns ?? 2,
+      ),
     };
   }
 
   async sendMessage(threadId: string, message: string): Promise<CodexSendMessageResult> {
     const resumed = await this.client.resumeThread(threadId);
     const thread = threadFromReadResponse(resumed) ?? { threadId };
+    let activeTurnId = findActiveTurnId(resumed);
+    const runtimeStatus = threadStatusType(resumed);
+    if (!activeTurnId && !runtimeStatus) {
+      const observedTurns = this.client.getObservedTurns(threadId);
+      for (let index = observedTurns.length - 1; index >= 0; index -= 1) {
+        if (observedTurns[index]?.status === "inProgress") {
+          activeTurnId = observedTurns[index]?.id;
+          break;
+        }
+      }
+    }
+    if (runtimeStatus === "active" || activeTurnId) {
+      throw new CodexThreadBusyError(threadId, activeTurnId);
+    }
     const started = await this.client.startTurn({
       threadId,
       items: [{ type: "text", text: message }],
@@ -181,20 +216,26 @@ export class CodexRecentContextService {
   async readTurnStatus(threadId: string, turnId?: string): Promise<{
     thread: CodexThreadSummary;
     turn: CodexTurnStatus | null;
+    threadHasPendingApproval: boolean;
   }> {
     const read = await this.client.readThread(threadId);
     const thread = threadFromReadResponse(read) ?? { threadId };
     const persisted = extractLatestRawTurnStatus(read, turnId);
     const observed = this.client.getObservedTurn(threadId, turnId);
     const rawTurn = preferObservedTurn(persisted, observed);
-    if (!rawTurn) return { thread, turn: null };
+    const threadHasPendingApproval = threadIsWaitingForApproval(read) ||
+      this.client.hasPendingApproval(threadId);
+    if (!rawTurn) return { thread, turn: null, threadHasPendingApproval };
     return {
       thread,
       turn: normalizeTurnStatus(
         rawTurn,
-        threadIsWaitingForApproval(read) ||
+        Boolean(
+          (rawTurn.turnId ?? turnId) &&
           this.client.isWaitingForApproval(threadId, rawTurn.turnId ?? turnId),
+        ),
       ),
+      threadHasPendingApproval,
     };
   }
 
@@ -241,6 +282,44 @@ export function threadIsWaitingForApproval(value: unknown): boolean {
     status.activeFlags.includes("waitingOnApproval");
 }
 
+export function threadIsActive(value: unknown): boolean {
+  return threadStatusType(value) === "active";
+}
+
+export function mergeRecentTurns(
+  persisted: CodexRecentTurn[],
+  observed: CodexObservedTurn[],
+  maxTurns = 2,
+): CodexRecentTurn[] {
+  const merged = persisted.map((turn) => ({ ...turn }));
+  for (const live of observed) {
+    if (!live.id || (!live.user && !live.agent)) continue;
+    const index = merged.findIndex((turn) => turn.turnId === live.id);
+    const liveTurn: CodexRecentTurn = {
+      turnId: live.id,
+      ...(live.status ? { status: live.status } : {}),
+      ...(live.user ? { user: live.user } : {}),
+      ...(live.agent ? { agent: live.agent } : {}),
+    };
+    if (index < 0) {
+      merged.push(liveTurn);
+      continue;
+    }
+
+    const current = merged[index];
+    const liveIsTerminal = live.status && live.status !== "inProgress";
+    const currentIsTerminal = current.status && current.status !== "inProgress";
+    merged[index] = {
+      ...current,
+      ...(liveIsTerminal || !currentIsTerminal ? liveTurn : {
+        ...(live.user ? { user: live.user } : {}),
+        ...(live.agent ? { agent: live.agent } : {}),
+      }),
+    };
+  }
+  return merged.slice(-Math.max(1, Math.min(20, maxTurns)));
+}
+
 interface RawTurnStatus {
   turnId?: string;
   status?: string;
@@ -283,6 +362,21 @@ function preferObservedTurn(
     };
   }
   return persisted;
+}
+
+function findActiveTurnId(value: unknown): string | undefined {
+  const thread = asRecord(asRecord(value)?.thread) ?? asRecord(value) ?? {};
+  const turns = Array.isArray(thread.turns) ? thread.turns : [];
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const turn = extractRawTurnStatus(turns[index]);
+    if (turn.status === "inProgress") return turn.turnId;
+  }
+  return undefined;
+}
+
+function threadStatusType(value: unknown): string | undefined {
+  const thread = asRecord(asRecord(value)?.thread) ?? asRecord(value);
+  return stringValue(asRecord(thread?.status)?.type);
 }
 
 function threadFromReadResponse(value: unknown): CodexThreadSummary | null {

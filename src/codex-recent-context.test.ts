@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import type { CodexObservedTurn } from "./codex-app-server.js";
+import { CodexAppServerClient, type CodexObservedTurn } from "./codex-app-server.js";
 import {
   CodexRecentContextService,
   extractLatestRawTurnStatus,
   extractRecentTurns,
   extractThreadSummaries,
+  mergeRecentTurns,
   normalizeTurnStatus,
   normalizeWorkspacePath,
   selectLatestThread,
@@ -117,6 +118,44 @@ test("sendMessage resumes and starts the original thread without cwd or permissi
   assert.deepEqual(result.turn, { turnId: "turn-1", status: "running" });
 });
 
+test("sendMessage refuses to start a second turn while the thread is active", async () => {
+  const client = new FakeCodexClient({
+    resumed: {
+      thread: {
+        id: "thread-1",
+        status: { type: "active", activeFlags: ["waitingOnApproval"] },
+        turns: [{ id: "turn-active", status: "inProgress", items: [] }],
+      },
+    },
+  });
+  const service = new CodexRecentContextService(client);
+
+  await assert.rejects(
+    service.sendMessage("thread-1", "Start another turn."),
+    /already has an active turn \(turn-active\)/,
+  );
+  assert.deepEqual(client.calls, [{ method: "thread/resume", threadId: "thread-1" }]);
+});
+
+test("sendMessage trusts an idle resumed status over a stale observed turn", async () => {
+  const client = new FakeCodexClient({
+    resumed: {
+      thread: {
+        id: "thread-1",
+        status: { type: "idle" },
+        turns: [{ id: "turn-old", status: "completed", items: [] }],
+      },
+    },
+    observedTurns: [{ id: "turn-stale", status: "inProgress" }],
+  });
+  const service = new CodexRecentContextService(client);
+
+  const result = await service.sendMessage("thread-1", "Continue.");
+
+  assert.equal(result.turn.status, "running");
+  assert.equal(client.calls.some((call) => (call as { method?: string }).method === "turn/start"), true);
+});
+
 test("turn status distinguishes running, completed, waiting approval, and failed", () => {
   assert.deepEqual(normalizeTurnStatus({ turnId: "1", status: "inProgress" }), {
     turnId: "1",
@@ -146,6 +185,88 @@ test("thread status detects approvals owned by another Codex client", () => {
   }), false);
 });
 
+test("turn status does not assign a thread-level approval to a different turn", async () => {
+  const client = new FakeCodexClient({
+    reads: {
+      "thread-1": {
+        thread: {
+          id: "thread-1",
+          status: { type: "active", activeFlags: ["waitingOnApproval"] },
+          turns: [
+            { id: "turn-a", status: "inProgress", items: [] },
+            { id: "turn-b", status: "inProgress", items: [] },
+          ],
+        },
+      },
+    },
+    pendingApprovalTurns: ["turn-a"],
+    hasPendingApproval: true,
+  });
+  const service = new CodexRecentContextService(client);
+
+  const turnA = await service.readTurnStatus("thread-1", "turn-a");
+  const turnB = await service.readTurnStatus("thread-1", "turn-b");
+
+  assert.equal(turnA.turn?.status, "waiting_for_approval");
+  assert.equal(turnB.turn?.status, "running");
+  assert.equal(turnB.threadHasPendingApproval, true);
+});
+
+test("mergeRecentTurns includes live user and agent messages before they are persisted", () => {
+  assert.deepEqual(
+    mergeRecentTurns(
+      [{ turnId: "turn-a", status: "completed", user: "old", agent: "done" }],
+      [{ id: "turn-b", status: "inProgress", user: "new prompt", agent: "working" }],
+      2,
+    ),
+    [
+      { turnId: "turn-a", status: "completed", user: "old", agent: "done" },
+      { turnId: "turn-b", status: "inProgress", user: "new prompt", agent: "working" },
+    ],
+  );
+});
+
+test("Codex app-server observations keep approvals and live messages scoped to a turn", () => {
+  const client = new CodexAppServerClient("unused");
+  const consume = (client as unknown as { consumeStdout(chunk: string): void }).consumeStdout.bind(client);
+
+  consume(`${JSON.stringify({
+    method: "turn/started",
+    params: { threadId: "thread-1", turn: { id: "turn-b", status: "inProgress", items: [] } },
+  })}\n`);
+  consume(`${JSON.stringify({
+    method: "item/started",
+    params: {
+      threadId: "thread-1",
+      turnId: "turn-b",
+      item: { id: "user-b", type: "userMessage", content: [{ type: "text", text: "check status" }] },
+    },
+  })}\n`);
+  consume(`${JSON.stringify({
+    method: "item/agentMessage/delta",
+    params: { threadId: "thread-1", turnId: "turn-b", itemId: "agent-b", delta: "Working " },
+  })}\n`);
+  consume(`${JSON.stringify({
+    method: "item/agentMessage/delta",
+    params: { threadId: "thread-1", turnId: "turn-b", itemId: "agent-b", delta: "now" },
+  })}\n`);
+  consume(`${JSON.stringify({
+    id: 42,
+    method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-1", turnId: "turn-a", itemId: "command-a" },
+  })}\n`);
+
+  assert.deepEqual(client.getObservedTurn("thread-1", "turn-b"), {
+    id: "turn-b",
+    status: "inProgress",
+    user: "check status",
+    agent: "Working now",
+  });
+  assert.equal(client.isWaitingForApproval("thread-1", "turn-a"), true);
+  assert.equal(client.isWaitingForApproval("thread-1", "turn-b"), false);
+  assert.equal(client.hasPendingApproval("thread-1"), true);
+});
+
 test("extractLatestRawTurnStatus returns the latest turn or a requested turn", () => {
   const value = {
     thread: {
@@ -170,7 +291,9 @@ class FakeCodexClient implements CodexAppServerApi {
     resumed?: unknown;
     started?: unknown;
     observed?: CodexObservedTurn;
-    waitingForApproval?: boolean;
+    observedTurns?: CodexObservedTurn[];
+    pendingApprovalTurns?: string[];
+    hasPendingApproval?: boolean;
   }) {}
 
   async listThreads(limit = 20): Promise<unknown> {
@@ -197,8 +320,16 @@ class FakeCodexClient implements CodexAppServerApi {
     return this.values.observed;
   }
 
-  isWaitingForApproval(): boolean {
-    return this.values.waitingForApproval ?? false;
+  getObservedTurns(): CodexObservedTurn[] {
+    return this.values.observedTurns ?? (this.values.observed ? [this.values.observed] : []);
+  }
+
+  isWaitingForApproval(_threadId: string, turnId?: string): boolean {
+    return Boolean(turnId && this.values.pendingApprovalTurns?.includes(turnId));
+  }
+
+  hasPendingApproval(): boolean {
+    return this.values.hasPendingApproval ?? false;
   }
 
   async close(): Promise<void> {}

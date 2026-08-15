@@ -19,7 +19,14 @@ export interface CodexObservedTurn {
   id?: string;
   status?: string;
   error?: string;
+  user?: string;
+  agent?: string;
 }
+
+type ObservedItem = {
+  type: "userMessage" | "agentMessage";
+  text: string;
+};
 
 const ALLOWED_METHODS = new Set(["thread/list", "thread/read", "thread/resume", "turn/start"]);
 const APPROVAL_METHODS = new Set([
@@ -53,6 +60,7 @@ export class CodexAppServerClient {
   private lineBuffer = "";
   private readonly pending = new Map<JsonRpcId, PendingRequest>();
   private readonly observedTurns = new Map<string, CodexObservedTurn[]>();
+  private readonly observedItems = new Map<string, Map<string, ObservedItem>>();
   private readonly pendingApprovals = new Set<string>();
   private readonly approvalRequests = new Map<JsonRpcId, string>();
 
@@ -88,18 +96,34 @@ export class CodexAppServerClient {
       threadId: input.threadId,
       input: input.items,
     });
-    this.observeTurn(input.threadId, turnFromValue(result));
+    const turn = turnFromValue(result);
+    this.observeTurn(input.threadId, turn);
+    if (turn?.id) {
+      const user = input.items.map((item) => item.text.trim()).filter(Boolean).join("\n\n");
+      if (user) this.observeTurn(input.threadId, { id: turn.id, user });
+    }
     return result;
   }
 
   getObservedTurn(threadId: string, turnId?: string): CodexObservedTurn | undefined {
     const turns = this.observedTurns.get(threadId) ?? [];
-    return turnId ? turns.find((turn) => turn.id === turnId) : turns.at(-1);
+    const turn = turnId ? turns.find((candidate) => candidate.id === turnId) : turns.at(-1);
+    return turn ? { ...turn } : undefined;
+  }
+
+  getObservedTurns(threadId: string): CodexObservedTurn[] {
+    return (this.observedTurns.get(threadId) ?? []).map((turn) => ({ ...turn }));
   }
 
   isWaitingForApproval(threadId: string, turnId?: string): boolean {
-    if (turnId && this.pendingApprovals.has(approvalKey(threadId, turnId))) return true;
-    return this.pendingApprovals.has(approvalKey(threadId));
+    return turnId
+      ? this.pendingApprovals.has(approvalKey(threadId, turnId))
+      : this.pendingApprovals.has(approvalKey(threadId));
+  }
+
+  hasPendingApproval(threadId: string): boolean {
+    const prefix = `${threadId}\u0000`;
+    return Array.from(this.pendingApprovals).some((key) => key.startsWith(prefix));
   }
 
   async close(): Promise<void> {
@@ -108,6 +132,7 @@ export class CodexAppServerClient {
     this.pendingApprovals.clear();
     this.approvalRequests.clear();
     this.observedTurns.clear();
+    this.observedItems.clear();
     this.rejectPending(new CodexAppServerError("Codex app-server client closed."));
 
     const child = this.child;
@@ -308,6 +333,20 @@ export class CodexAppServerClient {
         const threadId = stringValue(params?.threadId);
         const turn = turnFromValue(params?.turn);
         if (threadId) this.observeTurn(threadId, turn);
+      } else if (message.method === "item/started" || message.method === "item/completed") {
+        const params = asRecord(message.params);
+        const threadId = stringValue(params?.threadId);
+        const turnId = stringValue(params?.turnId);
+        if (threadId && turnId) this.observeItem(threadId, turnId, params?.item);
+      } else if (message.method === "item/agentMessage/delta") {
+        const params = asRecord(message.params);
+        const threadId = stringValue(params?.threadId);
+        const turnId = stringValue(params?.turnId);
+        const itemId = stringValue(params?.itemId);
+        const delta = typeof params?.delta === "string" ? params.delta : undefined;
+        if (threadId && turnId && itemId && delta) {
+          this.observeAgentDelta(threadId, turnId, itemId, delta);
+        }
       } else if (message.method === "serverRequest/resolved") {
         const params = asRecord(message.params);
         const requestId = jsonRpcIdValue(params?.requestId);
@@ -330,12 +369,18 @@ export class CodexAppServerClient {
   }
 
   private observeTurn(threadId: string, turn: CodexObservedTurn | undefined): void {
-    if (!turn || (!turn.id && !turn.status && !turn.error)) return;
+    if (!turn || (!turn.id && !turn.status && !turn.error && !turn.user && !turn.agent)) return;
     const turns = this.observedTurns.get(threadId) ?? [];
     const index = turn.id ? turns.findIndex((candidate) => candidate.id === turn.id) : -1;
     if (index >= 0) turns[index] = { ...turns[index], ...turn };
-    else turns.push(turn);
-    this.observedTurns.set(threadId, turns.slice(-20));
+    else turns.push({ ...turn });
+    const retained = turns.slice(-20);
+    this.observedTurns.set(threadId, retained);
+    const retainedIds = new Set(retained.map((candidate) => candidate.id).filter(Boolean));
+    for (const key of this.observedItems.keys()) {
+      const [itemThreadId, itemTurnId] = key.split("\u0000");
+      if (itemThreadId === threadId && !retainedIds.has(itemTurnId)) this.observedItems.delete(key);
+    }
 
     if (turn.status && turn.status !== "inProgress") {
       const keys = new Set([approvalKey(threadId), turn.id ? approvalKey(threadId, turn.id) : undefined]);
@@ -347,6 +392,54 @@ export class CodexAppServerClient {
         }
       }
     }
+  }
+
+  private observeItem(threadId: string, turnId: string, value: unknown): void {
+    const item = asRecord(value);
+    const itemId = stringValue(item?.id);
+    const type = item?.type;
+    if (!itemId || (type !== "userMessage" && type !== "agentMessage")) return;
+
+    const text = type === "userMessage"
+      ? collectText(item?.content).trim()
+      : typeof item?.text === "string" ? item.text.trim() : "";
+    const key = approvalKey(threadId, turnId);
+    const items = this.observedItems.get(key) ?? new Map<string, ObservedItem>();
+    items.set(itemId, { type, text });
+    this.observedItems.set(key, items);
+    this.syncObservedMessages(threadId, turnId, items);
+  }
+
+  private observeAgentDelta(threadId: string, turnId: string, itemId: string, delta: string): void {
+    const key = approvalKey(threadId, turnId);
+    const items = this.observedItems.get(key) ?? new Map<string, ObservedItem>();
+    const current = items.get(itemId);
+    items.set(itemId, {
+      type: "agentMessage",
+      text: limitText(`${current?.type === "agentMessage" ? current.text : ""}${delta}`),
+    });
+    this.observedItems.set(key, items);
+    this.syncObservedMessages(threadId, turnId, items);
+  }
+
+  private syncObservedMessages(
+    threadId: string,
+    turnId: string,
+    items: Map<string, ObservedItem>,
+  ): void {
+    const user = Array.from(items.values())
+      .filter((item) => item.type === "userMessage" && item.text)
+      .map((item) => item.text)
+      .join("\n\n");
+    const agent = Array.from(items.values())
+      .filter((item) => item.type === "agentMessage" && item.text)
+      .map((item) => item.text)
+      .join("\n\n");
+    this.observeTurn(threadId, {
+      id: turnId,
+      ...(user ? { user: trimAndLimit(user) } : {}),
+      ...(agent ? { agent: trimAndLimit(agent) } : {}),
+    });
   }
 
   private rejectPending(error: Error): void {
@@ -389,6 +482,28 @@ function stringValue(value: unknown): string | undefined {
 
 function jsonRpcIdValue(value: unknown): JsonRpcId | undefined {
   return typeof value === "number" || typeof value === "string" ? value : undefined;
+}
+
+function collectText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(collectText).filter(Boolean).join("\n");
+  const record = asRecord(value);
+  if (!record) return "";
+  if (record.type === "text" && typeof record.text === "string") return record.text;
+  for (const key of ["text", "content", "parts", "message", "input"]) {
+    const text = collectText(record[key]);
+    if (text) return text;
+  }
+  return "";
+}
+
+function trimAndLimit(value: string, max = 4000): string {
+  const trimmed = value.trim();
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1).trimEnd()}…`;
+}
+
+function limitText(value: string, max = 4000): string {
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 }
 
 /** Backward-compatible name for callers that only use the read methods. */
