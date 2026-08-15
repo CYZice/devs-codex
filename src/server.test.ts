@@ -22,6 +22,10 @@ test("open_workspace keeps lifecycle flags out of model output and preserves com
   const repeated = await callOpen(context.client, context.project, "chat-1");
 
   const tools = await context.client.listTools();
+  assert.ok(tools.tools.some((tool) => tool.name === "codex_list_recent_threads"));
+  assert.ok(tools.tools.some((tool) => tool.name === "codex_recent_context"));
+  assert.ok(tools.tools.some((tool) => tool.name === "codex_send_message"));
+  assert.ok(tools.tools.some((tool) => tool.name === "codex_turn_status"));
   const openTool = tools.tools.find((tool) => tool.name === "open_workspace");
   const outputProperties = (openTool?.outputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
   assert.equal(outputProperties && "workspaceReused" in outputProperties, false);
@@ -56,6 +60,46 @@ test("open_workspace keeps lifecycle flags out of model output and preserves com
   assert.ok(Array.isArray(card.skills));
   assert.ok(Array.isArray(card.agentProviders));
   assert.ok(Array.isArray(card.agents));
+});
+
+test("readonly mode exposes inspection and Codex bridge tools without mutation or shell tools", async (t) => {
+  const context = await fixture(t, { toolMode: "readonly" });
+  const tools = await context.client.listTools();
+  const names = new Set(tools.tools.map((tool) => tool.name));
+
+  assert.equal(
+    context.client.getServerVersion()?.description,
+    "Local project context and Codex conversation bridge for ChatGPT. Discover Codex threads, inspect their project workspaces read-only, and forward user-confirmed prompts to existing Codex threads.",
+  );
+  assert.equal(
+    context.client.getInstructions(),
+    [
+      "Use DevCodex when the request concerns the user's local development projects or Codex Desktop/TUI sessions.",
+      "If the relevant project or thread is unknown, use codex_list_recent_threads to discover recent Codex threads. Use threadId for Codex conversation context and cwd for the corresponding local workspace.",
+      "Use codex_recent_context when the request depends on what Codex recently discussed or did. Use open_workspace only when project files or Git state need to be inspected, and reuse the returned workspaceId for continued work in that project.",
+      "Follow instructions and relevant skills returned by open_workspace.",
+      "Use read, grep, glob, and ls for read-only workspace inspection.",
+      "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it to the selected existing thread. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
+      "Use codex_turn_status when the user asks about the progress or result of a forwarded Codex turn.",
+    ].join("\n\n"),
+  );
+
+  for (const name of [
+    "open_workspace",
+    "read",
+    "grep",
+    "glob",
+    "ls",
+    "codex_list_recent_threads",
+    "codex_recent_context",
+    "codex_send_message",
+    "codex_turn_status",
+  ]) {
+    assert.equal(names.has(name), true, `${name} should be exposed in readonly mode`);
+  }
+  for (const name of ["write", "edit", "apply_patch", "bash", "exec_command", "write_stdin"]) {
+    assert.equal(names.has(name), false, `${name} must not be exposed in readonly mode`);
+  }
 });
 
 test("concurrent checkout opens return one full context and one reuse instruction", async (t) => {
@@ -175,7 +219,10 @@ interface ServerFixture {
   close: () => Promise<void>;
 }
 
-async function fixture(t: TestContext, options: { git?: boolean } = {}): Promise<ServerFixture> {
+async function fixture(
+  t: TestContext,
+  options: { git?: boolean; toolMode?: "readonly" | "full" } = {},
+): Promise<ServerFixture> {
   const root = await mkdtemp(join(tmpdir(), "devspace-server-test-"));
   const project = join(root, "project");
   const agentDir = join(root, "agent");
@@ -209,7 +256,7 @@ async function fixture(t: TestContext, options: { git?: boolean } = {}): Promise
     DEVSPACE_WORKTREE_ROOT: join(root, ".worktrees"),
     DEVSPACE_AGENT_DIR: agentDir,
     DEVSPACE_WIDGETS: "full",
-    DEVSPACE_TOOL_MODE: "full",
+    DEVSPACE_TOOL_MODE: options.toolMode ?? "full",
     DEVSPACE_OAUTH_OWNER_TOKEN: "test-owner-token-that-is-long-enough",
     PORT: "1",
   });
