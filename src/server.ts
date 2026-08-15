@@ -1787,16 +1787,21 @@ export function createServer(
     const requestId = res.locals.requestId as string | undefined;
     const sessionId = req.header("mcp-session-id");
     const initializeRequest = req.method === "POST" && isInitializeRequest(req.body);
+    const tunnelAuthorized = config.tunnelAuthToken !== undefined
+      && (req.header("x-devspace-tunnel-token") === config.tunnelAuthToken
+        || req.header("authorization") === `Bearer ${config.tunnelAuthToken}`);
 
-    await new Promise<void>((resolve, reject) => {
-      bearerAuth(req, res, (error?: unknown) => {
-        if (error) reject(error);
-        else resolve();
+    if (!tunnelAuthorized) {
+      await new Promise<void>((resolve, reject) => {
+        bearerAuth(req, res, (error?: unknown) => {
+          if (error) reject(error);
+          else resolve();
+        });
       });
-    });
-    if (res.headersSent) return;
+      if (res.headersSent) return;
+    }
 
-    if (!req.auth?.resource || !checkResourceAllowed({ requestedResource: req.auth.resource, configuredResource: resourceServerUrl })) {
+    if (!tunnelAuthorized && (!req.auth?.resource || !checkResourceAllowed({ requestedResource: req.auth.resource, configuredResource: resourceServerUrl }))) {
       logEvent(config.logging, "warn", "auth_denied", {
         requestId,
         method: req.method,
