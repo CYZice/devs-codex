@@ -14,6 +14,7 @@ const DEFAULT_ARTIFACT_MAX_FILE_BYTES = 100 * 1024 * 1024;
 export interface ServerConfig {
   host: string;
   port: number;
+  codexMobileUrl: string;
   oauth: OAuthConfig;
   tunnelAuthToken?: string;
   allowedRoots: string[];
@@ -236,6 +237,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     host,
     port,
+    codexMobileUrl: env.DEVSPACE_CODEX_MOBILE_URL ?? "http://127.0.0.1:5900",
     oauth: parseOAuthConfig(env, files.auth.ownerToken),
     tunnelAuthToken: parseOptionalSecret(env.DEVSPACE_TUNNEL_AUTH_TOKEN, "DEVSPACE_TUNNEL_AUTH_TOKEN"),
     allowedRoots: parseAllowedRoots(env.DEVSPACE_ALLOWED_ROOTS ?? files.config.allowedRoots),

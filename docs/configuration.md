@@ -38,6 +38,11 @@ npx @waishnav/devspace config set publicBaseUrl https://devspace.example.com
 | `DEVSPACE_OAUTH_OWNER_TOKEN` | Owner password for OAuth approval. Must be at least 16 characters. |
 | `DEVSPACE_WORKTREE_ROOT` | Directory for managed Git worktrees. Defaults to `~/.devspace/worktrees`. |
 | `DEVSPACE_STATE_DIR` | Directory for SQLite state. Defaults to `~/.local/share/devspace`. |
+| `DEVSPACE_CODEX_MOBILE_URL` | Loopback Codex Mobile origin used by the Codex bridge. Defaults to `http://127.0.0.1:5900`. Non-loopback URLs are rejected. |
+
+The Codex bridge requires Codex Mobile to be running. DevSpace does not start a
+fallback Codex App Server when the bridge is unavailable, so workspace tools
+remain usable without accidentally creating a second App Server process.
 
 ## Native Artifact Download
 

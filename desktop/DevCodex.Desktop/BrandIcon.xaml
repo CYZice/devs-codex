@@ -1,0 +1,13 @@
+<UserControl x:Class="DevCodex.Desktop.BrandIcon"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="32" Height="32">
+    <Viewbox Stretch="Uniform">
+        <Grid Width="32" Height="32">
+            <Border Background="{Binding Background, RelativeSource={RelativeSource AncestorType=UserControl}}" CornerRadius="9" />
+            <Path Data="F0 M16,5 L24.8,10 L24.8,20 L16,25 L7.2,20 L7.2,10 Z M16,10.3 L20.2,12.7 L20.2,17.3 L16,19.7 L11.8,17.3 L11.8,12.7 Z"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                  Stretch="Uniform" Margin="6" />
+        </Grid>
+    </Viewbox>
+</UserControl>

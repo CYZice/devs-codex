@@ -1,8 +1,8 @@
 import { normalize } from "node:path";
 import {
-  CodexAppServerClient,
-  type CodexObservedTurn,
-} from "./codex-app-server.js";
+  CodexMobileBridgeClient,
+  type CodexMobileBridgeApi,
+} from "./codex-mobile-bridge.js";
 
 export interface CodexThreadSummary {
   threadId: string;
@@ -25,40 +25,10 @@ export interface CodexRecentContextResult {
   turns: CodexRecentTurn[];
 }
 
-export type CodexRemoteTurnStatus = "running" | "completed" | "waiting_for_approval" | "failed";
-
-export interface CodexTurnStatus {
-  turnId?: string;
-  status: CodexRemoteTurnStatus;
-  error?: string;
-}
-
 export interface CodexSendMessageResult {
   cwd?: string;
   thread: CodexThreadSummary;
-  turn: CodexTurnStatus;
-}
-
-export interface CodexAppServerApi {
-  listThreads(limit?: number): Promise<unknown>;
-  readThread(threadId: string): Promise<unknown>;
-  resumeThread(threadId: string): Promise<unknown>;
-  startTurn(input: { threadId: string; items: Array<{ type: "text"; text: string }> }): Promise<unknown>;
-  getObservedTurn(threadId: string, turnId?: string): CodexObservedTurn | undefined;
-  getObservedTurns(threadId: string): CodexObservedTurn[];
-  isWaitingForApproval(threadId: string, turnId?: string): boolean;
-  hasPendingApproval(threadId: string): boolean;
-  close(): Promise<void>;
-}
-
-export class CodexThreadBusyError extends Error {
-  constructor(threadId: string, turnId?: string) {
-    super(
-      `Codex thread ${threadId} already has an active turn${turnId ? ` (${turnId})` : ""}. ` +
-        "Wait for it to complete or resolve its pending approval before sending another message.",
-    );
-    this.name = "CodexThreadBusyError";
-  }
+  delivery: "started" | "queued";
 }
 
 export function normalizeWorkspacePath(value: string): string {
@@ -123,7 +93,7 @@ export function formatRecentContext(context: CodexRecentContextResult): string {
 export class CodexRecentContextService {
   private trustedWorkspaceRoots: string[] = [];
 
-  constructor(private readonly client: CodexAppServerApi = new CodexAppServerClient()) {}
+  constructor(private readonly client: CodexMobileBridgeApi = new CodexMobileBridgeClient()) {}
 
   async listRecentThreads(limit = 20): Promise<CodexThreadSummary[]> {
     const listed = await this.client.listThreads(limit);
@@ -155,11 +125,7 @@ export class CodexRecentContextService {
       return {
         cwd: thread.cwd,
         thread,
-        turns: mergeRecentTurns(
-          extractRecentTurns(read, Number.MAX_SAFE_INTEGER),
-          this.client.getObservedTurns(thread.threadId),
-          input.maxTurns ?? 2,
-        ),
+        turns: extractRecentTurns(read, input.maxTurns ?? 2),
       };
     }
 
@@ -173,210 +139,22 @@ export class CodexRecentContextService {
     return {
       cwd: thread.cwd ?? input.cwd,
       thread,
-      turns: mergeRecentTurns(
-        extractRecentTurns(read, Number.MAX_SAFE_INTEGER),
-        this.client.getObservedTurns(thread.threadId),
-        input.maxTurns ?? 2,
-      ),
+      turns: extractRecentTurns(read, input.maxTurns ?? 2),
     };
   }
 
   async sendMessage(threadId: string, message: string): Promise<CodexSendMessageResult> {
-    const resumed = await this.client.resumeThread(threadId);
-    const thread = threadFromReadResponse(resumed) ?? { threadId };
-    let activeTurnId = findActiveTurnId(resumed);
-    const runtimeStatus = threadStatusType(resumed);
-    if (!activeTurnId && !runtimeStatus) {
-      const observedTurns = this.client.getObservedTurns(threadId);
-      for (let index = observedTurns.length - 1; index >= 0; index -= 1) {
-        if (observedTurns[index]?.status === "inProgress") {
-          activeTurnId = observedTurns[index]?.id;
-          break;
-        }
-      }
-    }
-    if (runtimeStatus === "active" || activeTurnId) {
-      throw new CodexThreadBusyError(threadId, activeTurnId);
-    }
-    const started = await this.client.startTurn({
-      threadId,
-      items: [{ type: "text", text: message }],
-    });
-    const rawTurn = extractRawTurnStatus(started);
+    const delivery = await this.client.sendMessage(threadId, message);
     return {
-      cwd: thread.cwd,
-      thread,
-      turn: normalizeTurnStatus(
-        rawTurn,
-        this.client.isWaitingForApproval(threadId, rawTurn.turnId),
-      ),
-    };
-  }
-
-  async readTurnStatus(threadId: string, turnId?: string): Promise<{
-    thread: CodexThreadSummary;
-    turn: CodexTurnStatus | null;
-    threadHasPendingApproval: boolean;
-  }> {
-    const read = await this.client.readThread(threadId);
-    const thread = threadFromReadResponse(read) ?? { threadId };
-    const persisted = extractLatestRawTurnStatus(read, turnId);
-    const observed = this.client.getObservedTurn(threadId, turnId);
-    const rawTurn = preferObservedTurn(persisted, observed);
-    const threadHasPendingApproval = threadIsWaitingForApproval(read) ||
-      this.client.hasPendingApproval(threadId);
-    if (!rawTurn) return { thread, turn: null, threadHasPendingApproval };
-    return {
-      thread,
-      turn: normalizeTurnStatus(
-        rawTurn,
-        Boolean(
-          (rawTurn.turnId ?? turnId) &&
-          this.client.isWaitingForApproval(threadId, rawTurn.turnId ?? turnId),
-        ),
-      ),
-      threadHasPendingApproval,
+      cwd: delivery.cwd,
+      thread: { threadId: delivery.threadId, cwd: delivery.cwd },
+      delivery: delivery.delivery,
     };
   }
 
   close(): Promise<void> {
     return this.client.close();
   }
-}
-
-export function extractLatestRawTurnStatus(value: unknown, turnId?: string): RawTurnStatus | null {
-  const thread = asRecord(asRecord(value)?.thread) ?? asRecord(value) ?? {};
-  const turns = Array.isArray(thread.turns) ? thread.turns : [];
-  const candidates = turns
-    .map((turn) => extractRawTurnStatus(turn))
-    .filter((turn): turn is RawTurnStatus => Boolean(turn.turnId || turn.status || turn.error));
-  const selected = turnId
-    ? candidates.find((turn) => turn.turnId === turnId)
-    : candidates.at(-1);
-  return selected ?? null;
-}
-
-export function normalizeTurnStatus(
-  turn: RawTurnStatus,
-  waitingForApproval = false,
-): CodexTurnStatus {
-  const status = waitingForApproval && (!turn.status || turn.status === "inProgress")
-    ? "waiting_for_approval"
-    : turn.status === "completed"
-      ? "completed"
-      : turn.status === "failed" || turn.status === "interrupted"
-        ? "failed"
-        : "running";
-  return {
-    ...(turn.turnId ? { turnId: turn.turnId } : {}),
-    status,
-    ...(turn.error ? { error: turn.error } : {}),
-  };
-}
-
-export function threadIsWaitingForApproval(value: unknown): boolean {
-  const thread = asRecord(asRecord(value)?.thread) ?? asRecord(value);
-  const status = asRecord(thread?.status);
-  return status?.type === "active" &&
-    Array.isArray(status.activeFlags) &&
-    status.activeFlags.includes("waitingOnApproval");
-}
-
-export function threadIsActive(value: unknown): boolean {
-  return threadStatusType(value) === "active";
-}
-
-export function mergeRecentTurns(
-  persisted: CodexRecentTurn[],
-  observed: CodexObservedTurn[],
-  maxTurns = 2,
-): CodexRecentTurn[] {
-  const merged = persisted.map((turn) => ({ ...turn }));
-  for (const live of observed) {
-    if (!live.id || (!live.user && !live.agent)) continue;
-    const index = merged.findIndex((turn) => turn.turnId === live.id);
-    const liveTurn: CodexRecentTurn = {
-      turnId: live.id,
-      ...(live.status ? { status: live.status } : {}),
-      ...(live.user ? { user: live.user } : {}),
-      ...(live.agent ? { agent: live.agent } : {}),
-    };
-    if (index < 0) {
-      merged.push(liveTurn);
-      continue;
-    }
-
-    const current = merged[index];
-    const liveIsTerminal = live.status && live.status !== "inProgress";
-    const currentIsTerminal = current.status && current.status !== "inProgress";
-    merged[index] = {
-      ...current,
-      ...(liveIsTerminal || !currentIsTerminal ? liveTurn : {
-        ...(live.user ? { user: live.user } : {}),
-        ...(live.agent ? { agent: live.agent } : {}),
-      }),
-    };
-  }
-  return merged.slice(-Math.max(1, Math.min(20, maxTurns)));
-}
-
-interface RawTurnStatus {
-  turnId?: string;
-  status?: string;
-  error?: string;
-}
-
-function extractRawTurnStatus(value: unknown): RawTurnStatus {
-  const record = asRecord(asRecord(value)?.turn) ?? asRecord(value) ?? {};
-  const errorRecord = asRecord(record.error);
-  const turnId = stringValue(record.id);
-  const status = stringValue(record.status);
-  const error = stringValue(errorRecord?.message ?? record.errorMessage ?? record.message ?? record.error);
-  return {
-    ...(turnId ? { turnId } : {}),
-    ...(status ? { status } : {}),
-    ...(error ? { error: trimAndLimit(error, 1000) } : {}),
-  };
-}
-
-function preferObservedTurn(
-  persisted: RawTurnStatus | null,
-  observed: CodexObservedTurn | undefined,
-): RawTurnStatus | null {
-  if (!observed) return persisted;
-  if (!persisted) {
-    return {
-      turnId: observed.id,
-      status: observed.status,
-      error: observed.error,
-    };
-  }
-  const observedIsTerminal = observed.status && observed.status !== "inProgress";
-  const persistedIsTerminal = persisted.status && persisted.status !== "inProgress";
-  if (observedIsTerminal || !persistedIsTerminal) {
-    return {
-      ...persisted,
-      ...(observed.id ? { turnId: observed.id } : {}),
-      ...(observed.status ? { status: observed.status } : {}),
-      ...(observed.error ? { error: observed.error } : {}),
-    };
-  }
-  return persisted;
-}
-
-function findActiveTurnId(value: unknown): string | undefined {
-  const thread = asRecord(asRecord(value)?.thread) ?? asRecord(value) ?? {};
-  const turns = Array.isArray(thread.turns) ? thread.turns : [];
-  for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const turn = extractRawTurnStatus(turns[index]);
-    if (turn.status === "inProgress") return turn.turnId;
-  }
-  return undefined;
-}
-
-function threadStatusType(value: unknown): string | undefined {
-  const thread = asRecord(asRecord(value)?.thread) ?? asRecord(value);
-  return stringValue(asRecord(thread?.status)?.type);
 }
 
 function threadFromReadResponse(value: unknown): CodexThreadSummary | null {

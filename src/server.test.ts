@@ -25,8 +25,13 @@ test("open_workspace keeps lifecycle flags out of model output and preserves com
   assert.ok(tools.tools.some((tool) => tool.name === "codex_list_recent_threads"));
   assert.ok(tools.tools.some((tool) => tool.name === "codex_recent_context"));
   assert.ok(tools.tools.some((tool) => tool.name === "codex_send_message"));
-  assert.ok(tools.tools.some((tool) => tool.name === "codex_turn_status"));
+  assert.equal(tools.tools.some((tool) => tool.name === "codex_turn_status"), false);
   const openTool = tools.tools.find((tool) => tool.name === "open_workspace");
+  const sendTool = tools.tools.find((tool) => tool.name === "codex_send_message");
+  const sendOutputProperties = (sendTool?.outputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  assert.equal(Boolean(sendOutputProperties && "delivery" in sendOutputProperties), true);
+  assert.equal(Boolean(sendOutputProperties && "turnId" in sendOutputProperties), false);
+  assert.equal(Boolean(sendOutputProperties && "status" in sendOutputProperties), false);
   const outputProperties = (openTool?.outputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
   assert.equal(outputProperties && "workspaceReused" in outputProperties, false);
   assert.equal(outputProperties && "includeBootstrapContext" in outputProperties, false);
@@ -79,8 +84,7 @@ test("readonly mode exposes inspection and Codex bridge tools without mutation o
       "Use codex_recent_context when the request depends on what Codex recently discussed or did. Use open_workspace only when project files or Git state need to be inspected, and reuse the returned workspaceId for continued work in that project.",
       "Follow instructions and relevant skills returned by open_workspace.",
       "Use read, grep, glob, and ls for read-only workspace inspection.",
-      "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it to the selected existing thread. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
-      "Use codex_turn_status when the user asks about the progress or result of a forwarded Codex turn.",
+      "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it through Codex Mobile to the selected existing thread. Codex Mobile owns subsequent execution, queueing, approvals, and live status. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
     ].join("\n\n"),
   );
 
@@ -93,12 +97,28 @@ test("readonly mode exposes inspection and Codex bridge tools without mutation o
     "codex_list_recent_threads",
     "codex_recent_context",
     "codex_send_message",
-    "codex_turn_status",
   ]) {
     assert.equal(names.has(name), true, `${name} should be exposed in readonly mode`);
   }
   for (const name of ["write", "edit", "apply_patch", "bash", "exec_command", "write_stdin"]) {
     assert.equal(names.has(name), false, `${name} must not be exposed in readonly mode`);
+  }
+});
+
+test("mutable tools require an explicit local-operation request in their descriptions", async (t) => {
+  const full = await fixture(t, { toolMode: "full" });
+  const fullTools = new Map((await full.client.listTools()).tools.map((tool) => [tool.name, tool]));
+
+  for (const name of ["write", "edit", "bash"]) {
+    assert.match(fullTools.get(name)?.description ?? "", /only after the user explicitly asks/i);
+    assert.match(fullTools.get(name)?.description ?? "", /do not infer/i);
+  }
+
+  const codex = await fixture(t, { toolMode: "codex" });
+  const codexTools = new Map((await codex.client.listTools()).tools.map((tool) => [tool.name, tool]));
+
+  for (const name of ["apply_patch", "exec_command", "write_stdin"]) {
+    assert.match(codexTools.get(name)?.description ?? "", /user explicitly/i);
   }
 });
 
@@ -221,7 +241,7 @@ interface ServerFixture {
 
 async function fixture(
   t: TestContext,
-  options: { git?: boolean; toolMode?: "readonly" | "full" } = {},
+  options: { git?: boolean; toolMode?: "readonly" | "full" | "codex" } = {},
 ): Promise<ServerFixture> {
   const root = await mkdtemp(join(tmpdir(), "devspace-server-test-"));
   const project = join(root, "project");

@@ -38,6 +38,7 @@ import {
   CodexRecentContextService,
   formatRecentContext,
 } from "./codex-recent-context.js";
+import { CodexMobileBridgeClient } from "./codex-mobile-bridge.js";
 import {
   editFileTool,
   findFilesTool,
@@ -91,6 +92,8 @@ const SHELL_TOOL_ANNOTATIONS = {
   idempotentHint: false,
   openWorldHint: true,
 };
+const LOCAL_OPERATION_REQUIREMENT =
+  "Only use local mutation or command execution after the user explicitly asks to operate on the local workspace. A request to inspect, analyze, review, explain, or propose changes is not permission to create, modify, move, or delete files, run tests or builds, start processes, or send input to a process. Do not infer permission from prior turns or from the fact that the task concerns code.";
 const CODEX_SEND_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: false,
@@ -179,7 +182,6 @@ const toolNames = {
   codexListRecentThreads: "codex_list_recent_threads",
   codexRecentContext: "codex_recent_context",
   codexSendMessage: "codex_send_message",
-  codexTurnStatus: "codex_turn_status",
   read: "read",
   write: "write",
   edit: "edit",
@@ -205,7 +207,7 @@ interface ToolLogFields {
 }
 
 function serverInstructions(config: ServerConfig): string {
-  const codexInstruction = ` Use ${toolNames.codexListRecentThreads} to discover recent Codex projects and threads without knowing a path in advance. Use ${toolNames.codexRecentContext} to inspect the selected thread before sending anything to Codex. Only call ${toolNames.codexSendMessage} after the user explicitly confirms the prompt to forward. Use ${toolNames.codexTurnStatus} to check the forwarded turn. These tools never change Codex sandbox or approval policy and never auto-approve approval requests.`;
+  const codexInstruction = ` Use ${toolNames.codexListRecentThreads} to discover recent Codex projects and threads without knowing a path in advance. Use ${toolNames.codexRecentContext} to inspect the selected thread before sending anything to Codex. Only call ${toolNames.codexSendMessage} after the user explicitly confirms the prompt to forward. Codex Mobile owns subsequent execution, queueing, approvals, and live status. These tools never change Codex sandbox or approval policy and never auto-approve approval requests.`;
   const artifactInstruction = config.artifactsEnabled && isArtifactDownloadSupportedPlatform()
     ? " When the user supplies or generates a file that is not present on the DevSpace host, use download_artifact with its native file value, the existing workspace ID, and a suitable relative destination path chosen from the user's request and project structure. The tool refuses to overwrite an existing destination and returns the normalized workspace-relative path. Use normal workspace tools when explicit inspection, replacement, movement, renaming, or deletion is needed. Do not recreate binary files with write/edit calls or place signed URLs, native file objects, base64 content, or invented host paths in shell commands or logs."
     : "";
@@ -215,7 +217,7 @@ function serverInstructions(config: ServerConfig): string {
       : "";
 
   if (config.toolMode === "codex") {
-    return `Use DevSpace for coding work. Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Use ${toolNames.read} for direct file reads, apply_patch for all file modifications, exec_command for inspection, tests, builds, and other commands, and write_stdin to poll or interact with running processes. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+    return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Use ${toolNames.read} for direct file reads, apply_patch for all file modifications, exec_command for inspection, tests, builds, and other commands, and write_stdin to poll or interact with running processes. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
   }
 
   if (config.toolMode === "readonly") {
@@ -225,8 +227,7 @@ function serverInstructions(config: ServerConfig): string {
       "Use codex_recent_context when the request depends on what Codex recently discussed or did. Use open_workspace only when project files or Git state need to be inspected, and reuse the returned workspaceId for continued work in that project.",
       "Follow instructions and relevant skills returned by open_workspace.",
       "Use read, grep, glob, and ls for read-only workspace inspection.",
-      "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it to the selected existing thread. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
-      "Use codex_turn_status when the user asks about the progress or result of a forwarded Codex turn.",
+      "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it through Codex Mobile to the selected existing thread. Codex Mobile owns subsequent execution, queueing, approvals, and live status. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
     ].join("\n\n");
   }
 
@@ -240,7 +241,7 @@ function serverInstructions(config: ServerConfig): string {
 
   const agentsMd = `Follow instructions returned by ${toolNames.openWorkspace}. Before working under a path listed in availableAgentsFiles, use ${toolNames.read} to inspect that instruction file and follow it. `;
 
-  return `Use DevSpace for coding work. Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. ${agentsMd}${skills}${inspection}Prefer ${toolNames.edit} for targeted modifications, ${toolNames.write} only for new files or complete rewrites, and ${toolNames.shell} for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not create or modify files with ${toolNames.shell}; avoid shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or any command whose purpose is to write project files.${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+  return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. ${agentsMd}${skills}${inspection}Prefer ${toolNames.edit} for targeted modifications, ${toolNames.write} only for new files or complete rewrites, and ${toolNames.shell} for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not create or modify files with ${toolNames.shell}; avoid shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or any command whose purpose is to write project files.${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
 }
 
 function formatVisibleAgent(agent: {
@@ -592,7 +593,7 @@ function registerCodexProcessTools(
     {
       title: "Execute command",
       description:
-        "Run a command in a workspace. Returns its result when it exits during the yield window, otherwise returns a sessionId for write_stdin. Use this for file inspection, tests, builds, package scripts, and long-running processes.",
+        "Run a command in a workspace only after the user explicitly asks for local command execution, such as inspection, tests, builds, package scripts, or a long-running process. Do not infer that permission from a request to analyze, review, or explain. Returns its result when it exits during the yield window, otherwise returns a sessionId for write_stdin.",
       inputSchema: {
         workspaceId: z.string().describe(workspaceIdDescription),
         cmd: z.string().min(1).describe("Shell command to execute."),
@@ -667,7 +668,7 @@ function registerCodexProcessTools(
     {
       title: "Write to process",
       description:
-        "Poll or write characters to a process returned by exec_command. Omit chars or pass an empty string to poll. Pass \\u0003 to send Ctrl-C.",
+        "Poll a process returned by exec_command, or write characters only when the user explicitly requested the local process operation. Omit chars or pass an empty string to poll. Pass \\u0003 to send Ctrl-C.",
       inputSchema: {
         workspaceId: z.string().describe("Workspace identifier used to start the process."),
         sessionId: z.number().describe("Process session identifier returned by exec_command."),
@@ -731,7 +732,9 @@ export function createMcpServer(
   processSessions: ProcessSessionManager,
   localAgentProviders: LocalAgentProviderAvailability[],
   incomingArtifactAdapters: readonly IncomingArtifactAdapter[],
-  codexRecentContext = new CodexRecentContextService(),
+  codexRecentContext = new CodexRecentContextService(
+    new CodexMobileBridgeClient(config.codexMobileUrl),
+  ),
 ): McpServer {
   const server = new McpServer(
     {
@@ -1142,7 +1145,7 @@ export function createMcpServer(
     {
       title: "Send message to Codex",
       description:
-        "Forward an explicitly user-confirmed prompt to one existing Codex thread. The tool calls thread/resume and then turn/start only when that thread has no active turn. It does not override cwd, sandbox, permissions, approvalPolicy, or other thread settings, never creates a DevSpace-managed agent session, and never auto-approves Codex approval requests.",
+        "Forward an explicitly user-confirmed prompt through Codex Mobile to one existing Codex thread. Codex Mobile starts it immediately when the thread is idle or appends it to the existing queue when the thread is busy. The tool does not override cwd, sandbox, permissions, approvalPolicy, or other thread settings, never creates a DevSpace-managed agent session, and never auto-approves Codex approval requests.",
       inputSchema: {
         threadId: z.string().describe("Existing Codex thread ID returned by codex_list_recent_threads."),
         message: z
@@ -1156,8 +1159,7 @@ export function createMcpServer(
         result: z.string(),
         cwd: z.string().optional(),
         threadId: z.string(),
-        turnId: z.string().optional(),
-        status: z.enum(["running", "completed", "waiting_for_approval", "failed"]),
+        delivery: z.enum(["started", "queued"]),
       },
       _meta: {},
       annotations: CODEX_SEND_TOOL_ANNOTATIONS,
@@ -1168,11 +1170,13 @@ export function createMcpServer(
       try {
         const sent = await codexRecentContext.sendMessage(threadId, message);
         const result = [
-          "Prompt forwarded to Codex.",
+          "Prompt accepted by Codex Mobile.",
           `Thread ID: ${sent.thread.threadId}`,
-          sent.turn.turnId ? `Turn ID: ${sent.turn.turnId}` : undefined,
-          `Status: ${sent.turn.status}`,
-          "Codex thread permissions and approval policy were inherited without overrides.",
+          `Delivery: ${sent.delivery}`,
+          sent.delivery === "queued"
+            ? "The thread is busy, so Codex Mobile queued the prompt for ordered delivery."
+            : "Codex Mobile started the prompt through its existing queue processor.",
+          "Codex Mobile owns subsequent execution, approvals, and live status. Thread permissions were inherited without overrides.",
         ].filter((line): line is string => Boolean(line)).join("\n");
         logToolCall(config, {
           tool: toolNames.codexSendMessage,
@@ -1186,8 +1190,7 @@ export function createMcpServer(
             result,
             cwd: sent.cwd,
             threadId: sent.thread.threadId,
-            turnId: sent.turn.turnId,
-            status: sent.turn.status,
+            delivery: sent.delivery,
           },
         };
       } catch (error) {
@@ -1196,88 +1199,6 @@ export function createMcpServer(
         logFailedToolResponse(
           config,
           { tool: toolNames.codexSendMessage },
-          content,
-          startedAt,
-        );
-        return { isError: true, content };
-      }
-    },
-  );
-
-  registerAppTool(
-    server,
-    toolNames.codexTurnStatus,
-    {
-      title: "Check Codex turn status",
-      description:
-        "Read the current status of a Codex turn by threadId. Omit turnId to inspect the latest turn. Status is normalized to running, completed, waiting_for_approval, or failed. Approval status is assigned to a turn only from an approval request carrying that turnId; a separate threadHasPendingApproval flag reports thread-level uncertainty.",
-      inputSchema: {
-        threadId: z.string().describe("Codex thread ID."),
-        turnId: z
-          .string()
-          .optional()
-          .describe("Optional turn ID returned by codex_send_message. Defaults to the thread's latest turn."),
-      },
-      outputSchema: {
-        result: z.string(),
-        threadId: z.string(),
-        turnId: z.string().optional(),
-        status: z.enum(["running", "completed", "waiting_for_approval", "failed"]).optional(),
-        error: z.string().optional(),
-        threadHasPendingApproval: z.boolean(),
-      },
-      _meta: {},
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-      },
-    },
-    async ({ threadId, turnId }) => {
-      const startedAt = performance.now();
-
-      try {
-        const current = await codexRecentContext.readTurnStatus(threadId, turnId);
-        const result = !current.turn
-            ? [
-                `No${turnId ? ` matching turn ${turnId}` : " turn"} found in Codex thread ${threadId}.`,
-                current.threadHasPendingApproval
-                  ? "This thread has a pending approval whose turn could not be identified."
-                  : undefined,
-              ].filter((line): line is string => Boolean(line)).join("\n")
-            : [
-                `Codex thread: ${current.thread.name ?? current.thread.preview ?? current.thread.threadId}`,
-                `Thread ID: ${current.thread.threadId}`,
-                current.turn.turnId ? `Turn ID: ${current.turn.turnId}` : undefined,
-                `Status: ${current.turn.status}`,
-                current.threadHasPendingApproval && current.turn.status !== "waiting_for_approval"
-                  ? "Thread approval: pending for another or unknown turn"
-                  : undefined,
-                current.turn.error ? `Error: ${current.turn.error}` : undefined,
-              ].filter((line): line is string => Boolean(line)).join("\n");
-        logToolCall(config, {
-          tool: toolNames.codexTurnStatus,
-          path: current.thread.cwd,
-          success: true,
-          durationMs: Math.round(performance.now() - startedAt),
-        });
-        return {
-          content: [textBlock(result)],
-          structuredContent: {
-            result,
-            threadId: current.thread.threadId,
-            turnId: current.turn?.turnId,
-            status: current.turn?.status,
-            error: current.turn?.error,
-            threadHasPendingApproval: current.threadHasPendingApproval,
-          },
-        };
-      } catch (error) {
-        const messageText = error instanceof Error ? error.message : String(error);
-        const content = [textBlock(`Unable to read Codex turn status: ${messageText}`)];
-        logFailedToolResponse(
-          config,
-          { tool: toolNames.codexTurnStatus },
           content,
           startedAt,
         );
@@ -1390,7 +1311,7 @@ export function createMcpServer(
     {
       title: "Write file",
       description:
-        `Create or completely overwrite a file in a workspace. Prefer ${toolNames.edit} for targeted changes to existing files.`,
+        `Create or completely overwrite a file in a workspace only after the user explicitly asks for local file changes. Do not infer permission from a request to inspect, analyze, review, or explain. Prefer ${toolNames.edit} for targeted changes to existing files.`,
       inputSchema: {
         workspaceId: z
           .string()
@@ -1464,7 +1385,7 @@ export function createMcpServer(
     {
       title: "Edit file",
       description:
-        `Edit one file in a workspace by replacing exact text blocks. Prefer this over ${toolNames.write} for targeted changes. Each oldText must match a unique, non-overlapping region of the original file; merge nearby changes into one edit and keep oldText as small as possible while still unique.`,
+        `Edit one file in a workspace only after the user explicitly asks for local file changes. Do not infer permission from a request to inspect, analyze, review, or explain. Prefer this over ${toolNames.write} for targeted changes. Each oldText must match a unique, non-overlapping region of the original file; merge nearby changes into one edit and keep oldText as small as possible while still unique.`,
       inputSchema: {
         workspaceId: z
           .string()
@@ -1556,7 +1477,7 @@ export function createMcpServer(
       {
         title: "Apply patch",
         description:
-          "Apply one Codex-style patch in a workspace. Supports adding, overwriting, updating, deleting, and moving files. Use this for all file modifications. Paths must be relative to the workspace.",
+          "Apply one Codex-style patch in a workspace only after the user explicitly asks for local file changes. Do not infer permission from a request to inspect, analyze, review, or explain. Supports adding, overwriting, updating, deleting, and moving files. Use this for all file modifications. Paths must be relative to the workspace.",
         inputSchema: {
           workspaceId: z
             .string()
@@ -1897,8 +1818,8 @@ export function createMcpServer(
     {
       title: "Bash",
       description: config.toolMode !== "full"
-        ? `Run a shell command in a workspace. Use only for tests, builds, git inspection, package scripts, search, file discovery, and directory inspection. In minimal tool mode, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} are disabled; use command-line tools such as grep, rg, find, ls, and tree for those read-only inspection actions. Do not use ${toolNames.shell} to create or modify files. Do not use shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or generated scripts to write project files; use ${toolNames.edit} for targeted changes and ${toolNames.write} for new files or full rewrites. Prefer ${toolNames.read} for direct file reads. This is powerful execution and should only be exposed behind strong authentication.`
-        : `Run a shell command in a workspace. Use only for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not use ${toolNames.shell} to create or modify files. Do not use shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or generated scripts to write project files; use ${toolNames.edit} for targeted changes and ${toolNames.write} for new files or full rewrites. Prefer ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} for file inspection. This is powerful execution and should only be exposed behind strong authentication.`,
+        ? `Run a shell command in a workspace only after the user explicitly asks for local command execution. Do not infer that permission from a request to inspect, analyze, review, or explain. Use only for tests, builds, git inspection, package scripts, search, file discovery, and directory inspection. In minimal tool mode, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} are disabled; use command-line tools such as grep, rg, find, ls, and tree for those read-only inspection actions. Do not use ${toolNames.shell} to create or modify files. Do not use shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or generated scripts to write project files; use ${toolNames.edit} for targeted changes and ${toolNames.write} for new files or full rewrites. Prefer ${toolNames.read} for direct file reads. This is powerful execution and should only be exposed behind strong authentication.`
+        : `Run a shell command in a workspace only after the user explicitly asks for local command execution. Do not infer that permission from a request to inspect, analyze, review, or explain. Use only for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not use ${toolNames.shell} to create or modify files. Do not use shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or generated scripts to write project files; use ${toolNames.edit} for targeted changes and ${toolNames.write} for new files or full rewrites. Prefer ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} for file inspection. This is powerful execution and should only be exposed behind strong authentication.`,
       inputSchema: {
         workspaceId: z
           .string()
@@ -1906,7 +1827,7 @@ export function createMcpServer(
         command: z
           .string()
           .describe(
-            `Shell command to run. Must not create or modify project files; use ${toolNames.edit} or ${toolNames.write} for file changes.`,
+            `Shell command to run after the user explicitly requests local command execution. Must not create or modify project files; use ${toolNames.edit} or ${toolNames.write} for file changes.`,
           ),
         workingDirectory: z
           .string()
@@ -2024,7 +1945,9 @@ export function createServer(
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceServerUrl),
   });
   const workspaceStore = createWorkspaceStore(config.stateDir);
-  const codexRecentContext = new CodexRecentContextService();
+  const codexRecentContext = new CodexRecentContextService(
+    new CodexMobileBridgeClient(config.codexMobileUrl),
+  );
   const workspaces = new WorkspaceRegistry(config, workspaceStore, codexRecentContext);
   const reviewCheckpoints = createReviewCheckpointManager();
   const processSessions = new ProcessSessionManager();

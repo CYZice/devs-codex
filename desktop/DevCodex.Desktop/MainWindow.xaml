@@ -1,0 +1,104 @@
+<Window x:Class="DevCodex.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:DevCodex.Desktop"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="DevCodex Desktop" Height="620" Width="980" MinHeight="570" MinWidth="860"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource WindowBackground}"
+        WindowStyle="None" ResizeMode="CanResize" Opacity="0">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" />
+    </shell:WindowChrome.WindowChrome>
+    <Window.Triggers>
+        <EventTrigger RoutedEvent="Window.Loaded"><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.16" /></Storyboard></BeginStoryboard></EventTrigger>
+    </Window.Triggers>
+    <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="42" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#F3F4F5" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+            <Grid Margin="12,0,8,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <local:BrandIcon Width="24" Height="24" Background="{StaticResource PrimaryText}" Foreground="White" />
+                    <TextBlock Text="DevCodex" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="9,0,0,0" Foreground="{StaticResource PrimaryText}" />
+                    <Border Background="#E6E7E9" CornerRadius="8" Padding="7,2" Margin="8,0,0,0"><TextBlock Text="DESKTOP" FontSize="8.5" FontWeight="SemiBold" Foreground="{StaticResource SecondaryText}" /></Border>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button Style="{StaticResource IconButton}" Content="—" Click="Minimize_Click" FontSize="13" />
+                    <Button Style="{StaticResource IconButton}" Content="×" Click="Close_Click" FontSize="18" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="190" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+
+            <Border Background="{StaticResource SidebarBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <StackPanel Margin="0,18,0,0">
+                        <TextBlock Text="WORKSPACE" FontSize="9" FontWeight="SemiBold" Foreground="#A1A1AA" Margin="22,0,0,8" />
+                        <Button Style="{StaticResource NavButton}" Tag="Active">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="⌂" FontSize="15" Width="26" /><TextBlock Text="Overview" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource NavButton}" Click="Settings_Click">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="⚙" FontSize="14" Width="26" /><TextBlock Text="Settings" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource NavButton}" Click="Logs_Click">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="≡" FontSize="18" Width="26" /><TextBlock Text="Logs" /></StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel Grid.Row="2" Margin="18,0,18,18">
+                        <Border Background="#E6E7E9" Height="1" Margin="0,0,0,14" />
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="7" Height="7" Fill="{Binding OverallStatusBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBlock Text="Local supervisor" FontSize="11.5" Foreground="{StaticResource SecondaryText}" />
+                        </StackPanel>
+                        <TextBlock Text="Windows 11 · x64" FontSize="10.5" Foreground="#A1A1AA" Margin="15,4,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Column="1" Margin="34,28,34,26">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Overview" FontSize="27" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" />
+                        <TextBlock Text="Your local access paths at a glance." FontSize="13" Margin="0,5,0,0" Foreground="{StaticResource SecondaryText}" />
+                    </StackPanel>
+                    <Border Grid.Column="1" Background="{StaticResource AccentSoftBrush}" CornerRadius="10" Padding="12,8" VerticalAlignment="Top">
+                        <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Fill="{Binding OverallStatusBrush}" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="{Binding OverallStatusLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding OverallStatusBrush}" /></StackPanel>
+                    </Border>
+                </Grid>
+
+                <Grid Grid.Row="1" Margin="0,28,0,22" VerticalAlignment="Top">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="18" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <Border Height="250" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
+                        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                            <StackPanel><TextBlock Text="ChatGPT access" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" /><TextBlock Text="Secure MCP path into local workspaces" FontSize="11.5" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,16" /></StackPanel>
+                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding DevCodex}" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Tunnel}" /></StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Grid.Column="2" Height="250" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
+                        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                            <StackPanel><TextBlock Text="Remote Codex" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" /><TextBlock Text="Mobile app path through the FRP relay" FontSize="11.5" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,16" /></StackPanel>
+                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding Mobile}" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Frpc}" /></StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Border Background="#F1F2F4" CornerRadius="9" Padding="13,10" Margin="0,0,18,0">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="●" FontSize="9" Foreground="{Binding OverallStatusBrush}" VerticalAlignment="Center" Margin="0,0,9,0" /><TextBlock Text="Last error" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource SecondaryText}" /><TextBlock Text="{Binding LastError, TargetNullValue=None}" FontSize="11.5" Margin="10,0,0,0" Foreground="{StaticResource PrimaryText}" TextTrimming="CharacterEllipsis" /></StackPanel>
+                    </Border>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" IsEnabled="{Binding LifecycleEnabled}">
+                        <Button Style="{StaticResource SecondaryButton}" Content="Stop all" Click="StopAll_Click" Margin="0,0,8,0" />
+                        <Button Style="{StaticResource PrimaryButton}" Content="Restart all" Click="RestartAll_Click" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

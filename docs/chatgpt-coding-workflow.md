@@ -164,20 +164,26 @@ such as `rg`, `find`, and `ls` for search and directory inspection.
 Use `DEVSPACE_TOOL_MODE=full` to restore dedicated search and directory tools.
 
 For a read-only ChatGPT surface that delegates all file changes to the matched
-Codex Desktop/TUI thread, use `DEVSPACE_TOOL_MODE=readonly`. This exposes
+Codex Mobile thread, use `DEVSPACE_TOOL_MODE=readonly`. This exposes
 workspace inspection, change review, and the Codex bridge tools, but hides
 `write`, `edit`, `apply_patch`, `bash`, `exec_command`, and `write_stdin`.
 
 The Codex bridge tools are available in every tool mode:
 
-- `codex_list_recent_threads` calls global `thread/list` without a cwd filter
-  and returns the latest 20 thread IDs and project cwd values by default.
-- `codex_recent_context` reads by `threadId`, by an opened workspace's exact
-  root, or from the globally latest active thread, in that order.
-- `codex_send_message` resumes an existing `threadId` and starts a turn without
-  overriding its cwd, sandbox, permissions, or approval policy.
-- `codex_turn_status` reports `running`, `completed`,
-  `waiting_for_approval`, or `failed` for a thread turn.
+- `codex_list_recent_threads` asks the local Codex Mobile bridge for the latest
+  20 thread IDs and project cwd values by default.
+- `codex_recent_context` asks Codex Mobile to read by `threadId`, by an opened
+  workspace's exact root, or from the globally latest active thread, in that order.
+- `codex_send_message` submits an explicitly confirmed prompt through Codex
+  Mobile. An idle thread starts through Mobile's queue processor; a busy thread
+  stores the prompt in Mobile's existing ordered queue. The current thread
+  permission preset is captured without accepting permission overrides from
+  ChatGPT. Codex Mobile owns subsequent execution, approvals, and live status.
+
+Set `DEVSPACE_CODEX_MOBILE_URL` when Codex Mobile does not use the default
+`http://127.0.0.1:5900` origin. Only loopback HTTP(S) URLs are accepted. If
+Codex Mobile is unavailable, Codex bridge tools fail clearly while normal
+workspace tools continue to work; DevSpace never starts a second App Server.
 
 An exact cwd returned by the current Codex `thread/list` response may be opened
 as a checkout workspace even when it is outside configured allowed roots. This
