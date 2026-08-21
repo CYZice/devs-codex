@@ -94,6 +94,8 @@ const SHELL_TOOL_ANNOTATIONS = {
 };
 const LOCAL_OPERATION_REQUIREMENT =
   "Only use local mutation or command execution after the user explicitly asks to operate on the local workspace. A request to inspect, analyze, review, explain, or propose changes is not permission to create, modify, move, or delete files, run tests or builds, start processes, or send input to a process. Do not infer permission from prior turns or from the fact that the task concerns code.";
+const OBSIDIAN_WORKSPACE_INSTRUCTION =
+  ' If the user refers to "my Obsidian", Obsidian notes, or an Obsidian Vault, use the default Vault workspace at D:\\Obsidian\\ABCDE. Call open_workspace with that path once, then reuse the returned workspaceId. Only ask for a Vault path if opening that workspace is rejected or unavailable. Use workspace file tools such as grep, read, glob, and ls for ordinary Markdown inspection; use the obsidian-cli skill for Vault-semantic operations.';
 const CODEX_SEND_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: false,
@@ -217,7 +219,7 @@ function serverInstructions(config: ServerConfig): string {
       : "";
 
   if (config.toolMode === "codex") {
-    return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Use ${toolNames.read} for direct file reads, apply_patch for all file modifications, exec_command for inspection, tests, builds, and other commands, and write_stdin to poll or interact with running processes. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+    return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Use ${toolNames.read} for direct file reads, apply_patch for all file modifications, exec_command for inspection, tests, builds, and other commands, and write_stdin to poll or interact with running processes. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
   }
 
   if (config.toolMode === "readonly") {
@@ -227,6 +229,7 @@ function serverInstructions(config: ServerConfig): string {
       "Use codex_recent_context when the request depends on what Codex recently discussed or did. Use open_workspace only when project files or Git state need to be inspected, and reuse the returned workspaceId for continued work in that project.",
       "Follow instructions and relevant skills returned by open_workspace.",
       "Use read, grep, glob, and ls for read-only workspace inspection.",
+      OBSIDIAN_WORKSPACE_INSTRUCTION.trim(),
       "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it through Codex Mobile to the selected existing thread. Codex Mobile owns subsequent execution, queueing, approvals, and live status. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
     ].join("\n\n");
   }
@@ -241,7 +244,7 @@ function serverInstructions(config: ServerConfig): string {
 
   const agentsMd = `Follow instructions returned by ${toolNames.openWorkspace}. Before working under a path listed in availableAgentsFiles, use ${toolNames.read} to inspect that instruction file and follow it. `;
 
-  return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. ${agentsMd}${skills}${inspection}Prefer ${toolNames.edit} for targeted modifications, ${toolNames.write} only for new files or complete rewrites, and ${toolNames.shell} for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not create or modify files with ${toolNames.shell}; avoid shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or any command whose purpose is to write project files.${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+  return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. ${agentsMd}${skills}${inspection}Prefer ${toolNames.edit} for targeted modifications, ${toolNames.write} only for new files or complete rewrites, and ${toolNames.shell} for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not create or modify files with ${toolNames.shell}; avoid shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or any command whose purpose is to write project files.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
 }
 
 function formatVisibleAgent(agent: {

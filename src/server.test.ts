@@ -84,6 +84,7 @@ test("readonly mode exposes inspection and Codex bridge tools without mutation o
       "Use codex_recent_context when the request depends on what Codex recently discussed or did. Use open_workspace only when project files or Git state need to be inspected, and reuse the returned workspaceId for continued work in that project.",
       "Follow instructions and relevant skills returned by open_workspace.",
       "Use read, grep, glob, and ls for read-only workspace inspection.",
+      'If the user refers to "my Obsidian", Obsidian notes, or an Obsidian Vault, use the default Vault workspace at D:\\Obsidian\\ABCDE. Call open_workspace with that path once, then reuse the returned workspaceId. Only ask for a Vault path if opening that workspace is rejected or unavailable. Use workspace file tools such as grep, read, glob, and ls for ordinary Markdown inspection; use the obsidian-cli skill for Vault-semantic operations.',
       "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it through Codex Mobile to the selected existing thread. Codex Mobile owns subsequent execution, queueing, approvals, and live status. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
     ].join("\n\n"),
   );
