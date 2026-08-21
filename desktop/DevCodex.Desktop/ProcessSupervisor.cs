@@ -5,7 +5,7 @@ namespace DevCodex.Desktop;
 public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 {
     private readonly DevCodexAdapter _dev; private readonly TunnelAdapter _tunnel; private readonly MobileAdapter _mobile; private readonly FrpcAdapter _frpc;
-    private readonly RollingLog _controller; private readonly CancellationTokenSource _shutdown = new(); private readonly PeriodicTimer _healthTimer = new(TimeSpan.FromSeconds(30));
+    private readonly RollingLog _controller; private readonly CancellationTokenSource _shutdown = new(); private readonly PeriodicTimer _healthTimer = new(TimeSpan.FromSeconds(10));
     private readonly bool _lifecycleEnabled;
     private string? _lastError;
     private ProcessSupervisor(DevCodexAdapter dev, TunnelAdapter tunnel, MobileAdapter mobile, FrpcAdapter frpc, LogManager logs, bool lifecycleEnabled)
@@ -15,7 +15,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     }
     public static ProcessSupervisor Create(DesktopSettings settings, BackendConfigService config, LogManager logs, bool lifecycleEnabled = true)
     {
-        var runtime = new RuntimeSecrets(); return new(new(settings, runtime, logs), new(settings, config, runtime, logs), new(settings, config, logs), new(settings, config, logs), logs, lifecycleEnabled);
+        var runtime = new RuntimeSecrets(config.Secrets); return new(new(settings, runtime, logs), new(settings, config, runtime, logs), new(settings, config, logs), new(settings, config, logs), logs, lifecycleEnabled);
     }
     private ProcessComponentAdapter[] Components => [_dev, _tunnel, _mobile, _frpc];
     public ComponentStatus DevCodex => _dev.Status; public ComponentStatus Tunnel => _tunnel.Status; public ComponentStatus Mobile => _mobile.Status; public ComponentStatus Frpc => _frpc.Status;
@@ -50,7 +50,18 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     private static async Task StopChainAsync(ProcessComponentAdapter first, ProcessComponentAdapter second) { await first.StopAsync(); await second.StopAsync(); }
     private async Task MonitorAsync()
     {
-        try { while (await _healthTimer.WaitForNextTickAsync(_shutdown.Token)) { await Task.WhenAll(Components.Select(x => x.CheckHealthAsync(_shutdown.Token))); Refresh(); } }
+        try
+        {
+            while (await _healthTimer.WaitForNextTickAsync(_shutdown.Token))
+            {
+                await Task.WhenAll(Components.Select(x => x.CheckHealthAsync(_shutdown.Token)));
+                var stoppedUnexpectedly = Components.Where(x =>
+                    x.Status.ProcessState != ComponentProcessState.Stopped &&
+                    x.Status.ServiceState is ComponentServiceState.Unhealthy or ComponentServiceState.Disconnected);
+                await Task.WhenAll(stoppedUnexpectedly.Select(x => x.StartAsync(_shutdown.Token)));
+                Refresh();
+            }
+        }
         catch (OperationCanceledException) { }
     }
     private void ComponentChanged(object? sender, PropertyChangedEventArgs e) { if (e.PropertyName is nameof(ComponentStatus.Error) or nameof(ComponentStatus.ServiceState)) Refresh(); }

@@ -6,7 +6,18 @@ namespace DevCodex.Desktop;
 
 public sealed class RuntimeSecrets
 {
-    public string TunnelAuthToken { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    public string TunnelAuthToken { get; }
+
+    public RuntimeSecrets(SecretStore secrets)
+    {
+        var existing = secrets.Get("TunnelAuthToken");
+        if (string.IsNullOrWhiteSpace(existing))
+        {
+            existing = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            secrets.Set("TunnelAuthToken", existing);
+        }
+        TunnelAuthToken = existing;
+    }
 }
 
 public abstract class ProcessComponentAdapter
@@ -131,7 +142,7 @@ public sealed class DevCodexAdapter : ProcessComponentAdapter
         var info = BaseInfo(_settings.NodeExecutable, _settings.DevCodexRoot);
         info.ArgumentList.Add("dist/cli.js"); info.ArgumentList.Add("serve");
         info.Environment["HOST"] = "127.0.0.1"; info.Environment["PORT"] = "7676";
-        info.Environment["DEVSPACE_TOOL_MODE"] = "readonly"; info.Environment["DEVSPACE_WIDGETS"] = "changes";
+        info.Environment["DEVSPACE_TOOL_MODE"] = "codex"; info.Environment["DEVSPACE_WIDGETS"] = "changes";
         info.Environment["DEVSPACE_CODEX_MOBILE_URL"] = "http://127.0.0.1:5900";
         info.Environment["DEVSPACE_TUNNEL_AUTH_TOKEN"] = _runtime.TunnelAuthToken;
         info.Environment["DEVSPACE_CONFIG_DIR"] = _settings.DevspaceConfigDirectory;
@@ -189,8 +200,8 @@ public sealed class FrpcAdapter : ProcessComponentAdapter
     }
     protected override Task<bool> ProbeAsync(CancellationToken token)
     {
-        var pid = Process is { HasExited: false } ? Process.Id : ExistingPid(); var frpc = _config.LoadFrpc();
-        return Task.FromResult(pid is not null && ProcessDiscovery.HasEstablishedConnection(pid.Value, frpc.Port));
+        var pid = Process is { HasExited: false } ? Process.Id : ExistingPid();
+        return Task.FromResult(pid is not null && ProcessDiscovery.HasEstablishedConnection(pid.Value));
     }
     protected override int? ExistingPid() => ProcessDiscovery.ByName("frpc");
 }
@@ -206,7 +217,23 @@ internal static class Health
 
 internal static class ProcessDiscovery
 {
-    public static int? ByName(string name) => System.Diagnostics.Process.GetProcessesByName(name).FirstOrDefault(x => !x.HasExited)?.Id;
+    public static int? ByName(string name)
+    {
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName(name))
+        {
+            try
+            {
+                if (!process.HasExited) return process.Id;
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // Elevated legacy processes can deny access to HasExited, but their PID is
+                // still usable for read-only netstat-based health detection.
+                return process.Id;
+            }
+        }
+        return null;
+    }
     public static int? ListeningPid(int port)
     {
         foreach (var line in RunNetstat())
@@ -216,10 +243,10 @@ internal static class ProcessDiscovery
         }
         return null;
     }
-    public static bool HasEstablishedConnection(int pid, int remotePort) => RunNetstat().Any(line =>
+    public static bool HasEstablishedConnection(int pid) => RunNetstat().Any(line =>
     {
         var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length >= 5 && parts[2].EndsWith(":" + remotePort, StringComparison.Ordinal) && parts[3].Equals("ESTABLISHED", StringComparison.OrdinalIgnoreCase) && parts[4] == pid.ToString();
+        return parts.Length >= 5 && parts[3].Equals("ESTABLISHED", StringComparison.OrdinalIgnoreCase) && parts[4] == pid.ToString();
     });
     private static string[] RunNetstat()
     {

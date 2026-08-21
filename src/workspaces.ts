@@ -435,6 +435,10 @@ export class WorkspaceRegistry {
     return assertAllowedPathOrExactRoot(root, this.config.allowedRoots, exactRoots);
   }
 
+  async resolveAuthorizedPath(path: string): Promise<string> {
+    return (await this.authorizeWorkspacePath(path)).path;
+  }
+
   private async authorizeWorkspacePath(path: string): Promise<{
     path: string;
     exactRoots: readonly string[];

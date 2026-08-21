@@ -170,15 +170,23 @@ workspace inspection, change review, and the Codex bridge tools, but hides
 
 The Codex bridge tools are available in every tool mode:
 
-- `codex_list_recent_threads` asks the local Codex Mobile bridge for the latest
-  20 thread IDs and project cwd values by default.
-- `codex_recent_context` asks Codex Mobile to read by `threadId`, by an opened
-  workspace's exact root, or from the globally latest active thread, in that order.
-- `codex_send_message` submits an explicitly confirmed prompt through Codex
-  Mobile. An idle thread starts through Mobile's queue processor; a busy thread
-  stores the prompt in Mobile's existing ordered queue. The current thread
-  permission preset is captured without accepting permission overrides from
-  ChatGPT. Codex Mobile owns subsequent execution, approvals, and live status.
+- `codex_list_threads` lists native Codex threads globally or with an exact cwd
+  filter. It uses one native list request and does not fan out into status reads.
+- `codex_read_thread` reads recent meaningful user and agent messages from one
+  explicit thread ID while omitting internal reasoning and tool events.
+- `codex_dispatch` is the single message entrypoint. It explicitly targets a new
+  thread by `workspaceId` or authorized cwd, or an existing `threadId`, and
+  explicitly selects `start`, `queue`, or `steer`. New threads support `start`
+  only, and no mode silently falls back to another mode.
+- `codex_turn_status` returns factual state for an exact turn, or the active,
+  queued, or latest real turn when `turnId` is omitted.
+- `codex_interrupt` interrupts an exact active `threadId` + `turnId` pair. It
+  rejects historical, missing, or cross-thread turns.
+
+Codex Mobile remains the owner of native threads, turns, its existing ordered
+queue, permission presets, approvals, and execution state. DevSpace does not add
+an autonomous supervisor, auto-continue work, auto-steer a turn, or approve
+requests. The host decides which explicit operation to call from user intent.
 
 Set `DEVSPACE_CODEX_MOBILE_URL` when Codex Mobile does not use the default
 `http://127.0.0.1:5900` origin. Only loopback HTTP(S) URLs are accepted. If
@@ -195,14 +203,19 @@ The experimental Codex-style surface is enabled with
 
 - `open_workspace`
 - `read`
+- `grep`
+- `glob`
+- `ls`
 - `apply_patch`
 - `exec_command`
 - `write_stdin`
 
-In this mode, `write`, `edit`, `bash`, `grep`, `glob`, and `ls` are not
-registered. `exec_command` returns a process session ID when a command is still
-running after its yield window. Use `write_stdin` to poll it, send input, resize
-a PTY, or send Ctrl-C. Set `tty: true` only for commands that need a terminal.
+In this mode, `write`, `edit`, and `bash` are not registered. Use `grep`, `glob`,
+and `ls` for read-only discovery instead of routing those operations through
+`exec_command`. `exec_command` returns a process session ID when a command is
+still running after its yield window. Use `write_stdin` to poll it, send input,
+resize a PTY, or send Ctrl-C. Set `tty: true` only for commands that need a
+terminal.
 
 ## Show Changes
 

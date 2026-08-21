@@ -35,10 +35,14 @@ import {
   sessionIdPrefix,
 } from "./logger.js";
 import {
-  CodexRecentContextService,
-  formatRecentContext,
-} from "./codex-recent-context.js";
-import { CodexMobileBridgeClient } from "./codex-mobile-bridge.js";
+  CodexThreadService,
+  formatThreadRead,
+} from "./codex-thread-service.js";
+import {
+  CodexMobileBridgeClient,
+  CodexMobileBridgeError,
+  type CodexBridgeErrorCode,
+} from "./codex-mobile-bridge.js";
 import {
   editFileTool,
   findFilesTool,
@@ -102,6 +106,16 @@ const CODEX_SEND_TOOL_ANNOTATIONS = {
   idempotentHint: false,
   openWorldHint: true,
 };
+const CODEX_TURN_STATES = [
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "interrupted",
+  "waiting_approval",
+  "interrupt_requested",
+  "unknown",
+] as const;
 
 interface RunningServer {
   app: ReturnType<typeof createMcpExpressApp>;
@@ -181,9 +195,11 @@ function toolWidgetDescriptorMeta(
 
 const toolNames = {
   openWorkspace: "open_workspace",
-  codexListRecentThreads: "codex_list_recent_threads",
-  codexRecentContext: "codex_recent_context",
-  codexSendMessage: "codex_send_message",
+  codexListThreads: "codex_list_threads",
+  codexReadThread: "codex_read_thread",
+  codexDispatch: "codex_dispatch",
+  codexTurnStatus: "codex_turn_status",
+  codexInterrupt: "codex_interrupt",
   read: "read",
   write: "write",
   edit: "edit",
@@ -209,7 +225,7 @@ interface ToolLogFields {
 }
 
 function serverInstructions(config: ServerConfig): string {
-  const codexInstruction = ` Use ${toolNames.codexListRecentThreads} to discover recent Codex projects and threads without knowing a path in advance. Use ${toolNames.codexRecentContext} to inspect the selected thread before sending anything to Codex. Only call ${toolNames.codexSendMessage} after the user explicitly confirms the prompt to forward. Codex Mobile owns subsequent execution, queueing, approvals, and live status. These tools never change Codex sandbox or approval policy and never auto-approve approval requests.`;
+  const codexInstruction = ` Use ${toolNames.codexListThreads} to discover native Codex threads, then ${toolNames.codexReadThread} to inspect the selected thread before deciding whether its cwd also needs an open workspace. Only call ${toolNames.codexDispatch} after the user explicitly confirms the exact prompt and whether to start, queue, or steer it. Use ${toolNames.codexTurnStatus} for factual turn state and ${toolNames.codexInterrupt} only after the user explicitly asks to stop the exact active turn. Codex Mobile owns native threads, turns, queueing, approvals, permissions, and execution state; DevSpace never auto-approves or widens them.`;
   const artifactInstruction = config.artifactsEnabled && isArtifactDownloadSupportedPlatform()
     ? " When the user supplies or generates a file that is not present on the DevSpace host, use download_artifact with its native file value, the existing workspace ID, and a suitable relative destination path chosen from the user's request and project structure. The tool refuses to overwrite an existing destination and returns the normalized workspace-relative path. Use normal workspace tools when explicit inspection, replacement, movement, renaming, or deletion is needed. Do not recreate binary files with write/edit calls or place signed URLs, native file objects, base64 content, or invented host paths in shell commands or logs."
     : "";
@@ -219,18 +235,18 @@ function serverInstructions(config: ServerConfig): string {
       : "";
 
   if (config.toolMode === "codex") {
-    return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Use ${toolNames.read} for direct file reads, apply_patch for all file modifications, exec_command for inspection, tests, builds, and other commands, and write_stdin to poll or interact with running processes. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+      return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Prefer ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} for read-only workspace inspection. Use apply_patch for all file modifications, exec_command for tests, builds, Git inspection, process operations, and commands that genuinely require shell execution, and write_stdin to poll or interact with running processes. Do not use exec_command merely to replace read-only workspace tools. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
   }
 
   if (config.toolMode === "readonly") {
     return [
       "Use DevCodex when the request concerns the user's local development projects or Codex Desktop/TUI sessions.",
-      "If the relevant project or thread is unknown, use codex_list_recent_threads to discover recent Codex threads. Use threadId for Codex conversation context and cwd for the corresponding local workspace.",
-      "Use codex_recent_context when the request depends on what Codex recently discussed or did. Use open_workspace only when project files or Git state need to be inspected, and reuse the returned workspaceId for continued work in that project.",
+      "Use codex_list_threads to discover native Codex threads, optionally filtered by exact cwd, then use codex_read_thread for recent meaningful turns. Thread discovery does not require open_workspace.",
+      "Use open_workspace only when project files or Git state need inspection. Reuse its workspaceId for continued local work or when codex_dispatch creates a new thread for that workspace.",
       "Follow instructions and relevant skills returned by open_workspace.",
       "Use read, grep, glob, and ls for read-only workspace inspection.",
       OBSIDIAN_WORKSPACE_INSTRUCTION.trim(),
-      "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it through Codex Mobile to the selected existing thread. Codex Mobile owns subsequent execution, queueing, approvals, and live status. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
+      "Only use codex_dispatch when the user explicitly asks or confirms the exact prompt and delivery mode. start requires an idle existing thread or creates a real new thread; queue uses Codex Mobile's queue; steer changes only the real active turn. Use codex_turn_status to inspect state and codex_interrupt only for an explicitly identified active turn. Never alter Codex sandbox, approval, or permission settings or auto-approve requests.",
     ].join("\n\n");
   }
 
@@ -388,6 +404,56 @@ function logFailedToolResponse(
 
 function textBlock(text: string): ToolContent {
   return { type: "text", text };
+}
+
+function codexToolFailure(
+  config: ServerConfig,
+  tool: string,
+  startedAt: number,
+  error: unknown,
+  fields: { workspaceId?: string; path?: string } = {},
+) {
+  const code: CodexBridgeErrorCode = error instanceof CodexMobileBridgeError
+    ? error.code
+    : "APP_SERVER_UNAVAILABLE";
+  const message = error instanceof Error ? error.message : String(error);
+  const content = [textBlock(`${code}: ${message}`)];
+  logFailedToolResponse(config, { tool, ...fields }, content, startedAt);
+  return {
+    isError: true,
+    content,
+    structuredContent: { code, message },
+  };
+}
+
+async function resolveCodexTargetCwd(
+  workspaces: WorkspaceRegistry,
+  target: { workspaceId?: string; cwd?: string },
+): Promise<string> {
+  if (target.workspaceId) {
+    try {
+      return workspaces.getWorkspace(target.workspaceId).root;
+    } catch {
+      throw new CodexMobileBridgeError(
+        "WORKSPACE_NOT_FOUND",
+        `Unknown workspaceId: ${target.workspaceId}.`,
+      );
+    }
+  }
+  if (target.cwd) {
+    try {
+      return await workspaces.resolveAuthorizedPath(target.cwd);
+    } catch {
+      throw new CodexMobileBridgeError(
+        "WORKSPACE_NOT_FOUND",
+        `The requested cwd is not an authorized DevSpace workspace path: ${target.cwd}`,
+      );
+    }
+  }
+  throw new CodexMobileBridgeError(
+    "INVALID_TARGET",
+    "target=new requires exactly one of workspaceId or cwd.",
+  );
 }
 
 function textSummary(content: ToolContent[]): {
@@ -735,7 +801,7 @@ export function createMcpServer(
   processSessions: ProcessSessionManager,
   localAgentProviders: LocalAgentProviderAvailability[],
   incomingArtifactAdapters: readonly IncomingArtifactAdapter[],
-  codexRecentContext = new CodexRecentContextService(
+  codexThreads = new CodexThreadService(
     new CodexMobileBridgeClient(config.codexMobileUrl),
   ),
 ): McpServer {
@@ -745,7 +811,7 @@ export function createMcpServer(
       title: "DevCodex",
       version: "0.1.0",
       description:
-        "Local project context and Codex conversation bridge for ChatGPT. Discover Codex threads, inspect their project workspaces read-only, and forward user-confirmed prompts to existing Codex threads.",
+        "Local project context and native Codex thread/turn control for ChatGPT. Discover and read threads, start or queue turns, steer active turns, inspect factual status, and interrupt exact turns through Codex Mobile.",
     },
     {
       instructions: serverInstructions(config),
@@ -986,226 +1052,222 @@ export function createMcpServer(
 
   registerAppTool(
     server,
-    toolNames.codexListRecentThreads,
+    toolNames.codexListThreads,
     {
-      title: "List recent Codex threads",
+      title: "List Codex threads",
       description:
-        "List recent Codex Desktop/TUI threads globally, without a cwd filter. Use the returned threadId to read context, forward a prompt, or query turn status, and use cwd to open the exact project workspace.",
+        "List native Codex threads globally or filtered by exact cwd. This is the thread-first discovery entrypoint and does not require an open DevSpace workspace. It performs one thread/list request and does not fan out into per-thread status reads.",
       inputSchema: {
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(100)
-          .optional()
-          .describe("Maximum number of recent threads to return. Defaults to 20."),
+        limit: z.number().int().min(1).max(100).optional().describe("Maximum threads to return. Defaults to 20."),
+        cwd: z.string().trim().min(1).optional().describe("Optional exact cwd filter passed to native thread/list."),
       },
       outputSchema: {
-        threads: z.array(
-          z.object({
-            threadId: z.string(),
-            cwd: z.string().optional(),
-            name: z.string().optional(),
-            preview: z.string().optional(),
-            updatedAt: z.number().optional(),
-          }),
-        ),
+        threads: z.array(z.object({
+          threadId: z.string(),
+          cwd: z.string().optional(),
+          name: z.string().optional(),
+          preview: z.string().optional(),
+          updatedAt: z.number().optional(),
+          status: z.string().optional(),
+        })),
       },
       _meta: {},
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
-    async ({ limit }) => {
+    async ({ limit, cwd }) => {
       const startedAt = performance.now();
       try {
-        const threads = await codexRecentContext.listRecentThreads(limit ?? 20);
+        const threads = await codexThreads.listThreads({ limit: limit ?? 20, cwd });
         const result = threads.length > 0
           ? threads.map((thread) => [
               `Thread ID: ${thread.threadId}`,
               thread.cwd ? `cwd: ${thread.cwd}` : undefined,
               thread.name ? `Name: ${thread.name}` : undefined,
               thread.preview ? `Preview: ${thread.preview}` : undefined,
+              thread.status ? `Status: ${thread.status}` : undefined,
             ].filter((line): line is string => Boolean(line)).join("\n")).join("\n\n")
-          : "No recent Codex threads found.";
-        logToolCall(config, {
-          tool: toolNames.codexListRecentThreads,
-          success: true,
-          durationMs: Math.round(performance.now() - startedAt),
-        });
-        return {
-          content: [textBlock(result)],
-          structuredContent: { threads },
-        };
+          : "No Codex threads found.";
+        logToolCall(config, { tool: toolNames.codexListThreads, path: cwd, success: true, durationMs: Math.round(performance.now() - startedAt) });
+        return { content: [textBlock(result)], structuredContent: { threads } };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const content = [textBlock(`Unable to list recent Codex threads: ${message}`)];
-        logFailedToolResponse(
-          config,
-          { tool: toolNames.codexListRecentThreads },
-          content,
-          startedAt,
-        );
-        return { isError: true, content };
+        return codexToolFailure(config, toolNames.codexListThreads, startedAt, error, { path: cwd });
       }
     },
   );
 
   registerAppTool(
     server,
-    toolNames.codexRecentContext,
+    toolNames.codexReadThread,
     {
-      title: "Read recent Codex context",
+      title: "Read Codex thread",
       description:
-        "Read recent normal user and Codex messages, merging persisted history with live messages observed from turns started through this DevCodex server. With threadId, read that thread. With only workspaceId, select the latest thread whose cwd exactly matches workspace.root. With neither, read the globally most recently active thread. Reasoning, internal tool events, and large logs are omitted.",
+        "Read recent meaningful turns from one native Codex thread without opening its workspace. Returns user and agent messages while omitting reasoning, internal tool events, and large command logs.",
       inputSchema: {
-        threadId: z.string().optional().describe("Codex thread ID. Takes precedence over workspaceId."),
-        workspaceId: z.string().optional().describe(workspaceIdDescription),
-        maxTurns: z
-          .number()
-          .int()
-          .min(1)
-          .max(20)
-          .optional()
-          .describe("Number of recent meaningful turns to return. Defaults to 2; may be set from 1 to 20."),
+        threadId: z.string().trim().min(1).describe("Native Codex thread ID returned by codex_list_threads."),
+        maxTurns: z.number().int().min(1).max(20).optional().describe("Recent meaningful turns to return. Defaults to 2."),
       },
       outputSchema: {
         result: z.string(),
-        workspaceId: z.string().optional(),
         cwd: z.string().optional(),
-        thread: z
-          .object({
-            threadId: z.string(),
-            cwd: z.string().optional(),
-            name: z.string().optional(),
-            preview: z.string().optional(),
-            updatedAt: z.number().optional(),
-          })
-          .nullable(),
-        turns: z.array(
-          z.object({
-            turnId: z.string().optional(),
-            status: z.string().optional(),
-            user: z.string().optional(),
-            agent: z.string().optional(),
-          }),
-        ),
+        thread: z.object({
+          threadId: z.string(),
+          cwd: z.string().optional(),
+          name: z.string().optional(),
+          preview: z.string().optional(),
+          updatedAt: z.number().optional(),
+          status: z.string().optional(),
+        }),
+        turns: z.array(z.object({
+          turnId: z.string(),
+          status: z.string().optional(),
+          userMessage: z.string().optional(),
+          agentMessage: z.string().optional(),
+        })),
       },
       _meta: {},
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
-    async ({ threadId, workspaceId, maxTurns }) => {
+    async ({ threadId, maxTurns }) => {
       const startedAt = performance.now();
-      const workspace = !threadId && workspaceId ? workspaces.getWorkspace(workspaceId) : undefined;
-
       try {
-        const context = await codexRecentContext.read({
-          threadId,
-          cwd: workspace?.root,
-          maxTurns: maxTurns ?? 2,
-        });
-        const result = formatRecentContext(context);
-        logToolCall(config, {
-          tool: toolNames.codexRecentContext,
-          workspaceId,
-          path: workspace?.root ?? context.cwd,
-          success: true,
-          durationMs: Math.round(performance.now() - startedAt),
-        });
-        return {
-          content: [textBlock(result)],
-          structuredContent: {
-            result,
-            workspaceId,
-            cwd: context.cwd,
-            thread: context.thread,
-            turns: context.turns,
-          },
-        };
+        const read = await codexThreads.readThread(threadId, maxTurns ?? 2);
+        const result = formatThreadRead(read);
+        logToolCall(config, { tool: toolNames.codexReadThread, path: read.cwd, success: true, durationMs: Math.round(performance.now() - startedAt) });
+        return { content: [textBlock(result)], structuredContent: { result, ...read } };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const content = [textBlock(`Unable to read recent Codex context: ${message}`)];
-        logFailedToolResponse(
-          config,
-          { tool: toolNames.codexRecentContext, workspaceId, path: workspace?.root },
-          content,
-          startedAt,
-        );
-        return { isError: true, content };
+        return codexToolFailure(config, toolNames.codexReadThread, startedAt, error);
       }
     },
   );
 
   registerAppTool(
     server,
-    toolNames.codexSendMessage,
+    toolNames.codexDispatch,
     {
-      title: "Send message to Codex",
+      title: "Dispatch Codex turn",
       description:
-        "Forward an explicitly user-confirmed prompt through Codex Mobile to one existing Codex thread. Codex Mobile starts it immediately when the thread is idle or appends it to the existing queue when the thread is busy. The tool does not override cwd, sandbox, permissions, approvalPolicy, or other thread settings, never creates a DevSpace-managed agent session, and never auto-approves Codex approval requests.",
+        "Dispatch an explicitly user-confirmed prompt through Codex Mobile. target=new with mode=start creates a real native thread and first turn. target=thread with mode=start requires an idle thread, mode=queue uses the existing Codex Mobile queue, and mode=steer immediately appends input to the real active turn. No mode silently falls back to another.",
       inputSchema: {
-        threadId: z.string().describe("Existing Codex thread ID returned by codex_list_recent_threads."),
-        message: z
-          .string()
-          .trim()
-          .min(1)
-          .max(12_000)
-          .describe("Exact prompt that the user explicitly confirmed should be forwarded to Codex."),
+        message: z.string().trim().min(1).max(12_000).describe("Exact prompt explicitly confirmed by the user."),
+        target: z.discriminatedUnion("type", [
+          z.object({
+            type: z.literal("new"),
+            workspaceId: z.string().trim().min(1).optional(),
+            cwd: z.string().trim().min(1).optional(),
+          }).refine((target) => Boolean(target.workspaceId) !== Boolean(target.cwd), {
+            message: "target=new requires exactly one of workspaceId or cwd",
+          }),
+          z.object({ type: z.literal("thread"), threadId: z.string().trim().min(1) }),
+        ]),
+        mode: z.enum(["start", "queue", "steer"]),
       },
       outputSchema: {
         result: z.string(),
-        cwd: z.string().optional(),
         threadId: z.string(),
-        delivery: z.enum(["started", "queued"]),
+        turnId: z.string().optional(),
+        cwd: z.string().optional(),
+        state: z.enum(CODEX_TURN_STATES),
       },
       _meta: {},
       annotations: CODEX_SEND_TOOL_ANNOTATIONS,
     },
-    async ({ threadId, message }) => {
+    async ({ message, target, mode }) => {
       const startedAt = performance.now();
-
       try {
-        const sent = await codexRecentContext.sendMessage(threadId, message);
+        if (target.type === "new" && mode !== "start") {
+          throw new CodexMobileBridgeError("INVALID_MODE", "target=new supports mode=start only.");
+        }
+        const mobileTarget = target.type === "thread"
+          ? { type: "thread" as const, threadId: target.threadId }
+          : { type: "new" as const, cwd: await resolveCodexTargetCwd(workspaces, target) };
+        const dispatched = await codexThreads.dispatch({ message, target: mobileTarget, mode });
         const result = [
-          "Prompt accepted by Codex Mobile.",
-          `Thread ID: ${sent.thread.threadId}`,
-          `Delivery: ${sent.delivery}`,
-          sent.delivery === "queued"
-            ? "The thread is busy, so Codex Mobile queued the prompt for ordered delivery."
-            : "Codex Mobile started the prompt through its existing queue processor.",
-          "Codex Mobile owns subsequent execution, approvals, and live status. Thread permissions were inherited without overrides.",
+          `Codex dispatch state: ${dispatched.state}`,
+          `Thread ID: ${dispatched.threadId}`,
+          dispatched.turnId ? `Turn ID: ${dispatched.turnId}` : undefined,
+          dispatched.cwd ? `cwd: ${dispatched.cwd}` : undefined,
         ].filter((line): line is string => Boolean(line)).join("\n");
-        logToolCall(config, {
-          tool: toolNames.codexSendMessage,
-          path: sent.cwd,
-          success: true,
-          durationMs: Math.round(performance.now() - startedAt),
-        });
-        return {
-          content: [textBlock(result)],
-          structuredContent: {
-            result,
-            cwd: sent.cwd,
-            threadId: sent.thread.threadId,
-            delivery: sent.delivery,
-          },
-        };
+        logToolCall(config, { tool: toolNames.codexDispatch, path: dispatched.cwd, success: true, durationMs: Math.round(performance.now() - startedAt) });
+        return { content: [textBlock(result)], structuredContent: { result, ...dispatched } };
       } catch (error) {
-        const messageText = error instanceof Error ? error.message : String(error);
-        const content = [textBlock(`Unable to send message to Codex: ${messageText}`)];
-        logFailedToolResponse(
-          config,
-          { tool: toolNames.codexSendMessage },
-          content,
-          startedAt,
-        );
-        return { isError: true, content };
+        return codexToolFailure(config, toolNames.codexDispatch, startedAt, error);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    toolNames.codexTurnStatus,
+    {
+      title: "Read Codex turn status",
+      description:
+        "Read factual native Codex turn state from Codex Mobile. With turnId, inspect that exact turn; otherwise return the active turn when present, then queued work, then the latest real turn. State is lightly normalized and never inferred from DevSpace-local task data.",
+      inputSchema: {
+        threadId: z.string().trim().min(1),
+        turnId: z.string().trim().min(1).optional(),
+      },
+      outputSchema: {
+        result: z.string(),
+        threadId: z.string(),
+        turnId: z.string().optional(),
+        cwd: z.string().optional(),
+        state: z.enum(CODEX_TURN_STATES),
+        error: z.string().optional(),
+        queuedCount: z.number().int().nonnegative().optional(),
+      },
+      _meta: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ threadId, turnId }) => {
+      const startedAt = performance.now();
+      try {
+        const status = await codexThreads.turnStatus(threadId, turnId);
+        const result = [
+          `Thread ID: ${status.threadId}`,
+          status.turnId ? `Turn ID: ${status.turnId}` : undefined,
+          `State: ${status.state}`,
+          status.queuedCount === undefined ? undefined : `Queued: ${status.queuedCount}`,
+          status.error ? `Error: ${status.error}` : undefined,
+        ].filter((line): line is string => Boolean(line)).join("\n");
+        logToolCall(config, { tool: toolNames.codexTurnStatus, path: status.cwd, success: true, durationMs: Math.round(performance.now() - startedAt) });
+        return { content: [textBlock(result)], structuredContent: { result, ...status } };
+      } catch (error) {
+        return codexToolFailure(config, toolNames.codexTurnStatus, startedAt, error);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    toolNames.codexInterrupt,
+    {
+      title: "Interrupt Codex turn",
+      description:
+        "Interrupt one explicitly identified native Codex turn only after the user asks to stop it. Codex Mobile verifies that turnId belongs to threadId and is still the active turn; historical or cross-thread turns are rejected. This never changes permissions or approves requests.",
+      inputSchema: {
+        threadId: z.string().trim().min(1),
+        turnId: z.string().trim().min(1),
+      },
+      outputSchema: {
+        result: z.string(),
+        threadId: z.string(),
+        turnId: z.string(),
+        cwd: z.string().optional(),
+        state: z.enum(CODEX_TURN_STATES),
+        error: z.string().optional(),
+      },
+      _meta: {},
+      annotations: CODEX_SEND_TOOL_ANNOTATIONS,
+    },
+    async ({ threadId, turnId }) => {
+      const startedAt = performance.now();
+      try {
+        const status = await codexThreads.interrupt(threadId, turnId);
+        const result = `Interrupt requested for turn ${turnId} in thread ${threadId}. State: ${status.state}`;
+        logToolCall(config, { tool: toolNames.codexInterrupt, path: status.cwd, success: true, durationMs: Math.round(performance.now() - startedAt) });
+        return { content: [textBlock(result)], structuredContent: { result, ...status, turnId } };
+      } catch (error) {
+        return codexToolFailure(config, toolNames.codexInterrupt, startedAt, error);
       }
     },
   );
@@ -1603,7 +1665,7 @@ export function createMcpServer(
     );
   }
 
-  if (config.toolMode === "readonly" || config.toolMode === "full") {
+  if (config.toolMode === "readonly" || config.toolMode === "full" || config.toolMode === "codex") {
     registerAppTool(
       server,
       toolNames.grep,
@@ -1948,10 +2010,10 @@ export function createServer(
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceServerUrl),
   });
   const workspaceStore = createWorkspaceStore(config.stateDir);
-  const codexRecentContext = new CodexRecentContextService(
+  const codexThreads = new CodexThreadService(
     new CodexMobileBridgeClient(config.codexMobileUrl),
   );
-  const workspaces = new WorkspaceRegistry(config, workspaceStore, codexRecentContext);
+  const workspaces = new WorkspaceRegistry(config, workspaceStore, codexThreads);
   const reviewCheckpoints = createReviewCheckpointManager();
   const processSessions = new ProcessSessionManager();
   const localAgentProviders = config.subagents
@@ -2123,7 +2185,7 @@ export function createServer(
           processSessions,
           localAgentProviders,
           incomingArtifactAdapters,
-          codexRecentContext,
+          codexThreads,
         );
         await server.connect(transport);
       } else {
@@ -2154,7 +2216,7 @@ export function createServer(
         const results = await transports.closeAll();
         logSessionCloseResults("server_shutdown", results);
         processSessions.shutdown();
-        await codexRecentContext.close();
+        await codexThreads.close();
         oauthProvider.close();
         workspaceStore.close?.();
       })();

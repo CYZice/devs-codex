@@ -1,7 +1,10 @@
 import { normalize } from "node:path";
 import {
   CodexMobileBridgeClient,
+  type CodexDispatchRequest,
+  type CodexDispatchResult,
   type CodexMobileBridgeApi,
+  type CodexTurnStatusResult,
 } from "./codex-mobile-bridge.js";
 
 export interface CodexThreadSummary {
@@ -10,25 +13,20 @@ export interface CodexThreadSummary {
   name?: string;
   preview?: string;
   updatedAt?: number;
-}
-
-export interface CodexRecentTurn {
-  turnId?: string;
   status?: string;
-  user?: string;
-  agent?: string;
 }
 
-export interface CodexRecentContextResult {
-  cwd?: string;
-  thread: CodexThreadSummary | null;
-  turns: CodexRecentTurn[];
+export interface CodexThreadTurn {
+  turnId: string;
+  status?: string;
+  userMessage?: string;
+  agentMessage?: string;
 }
 
-export interface CodexSendMessageResult {
+export interface CodexThreadReadResult {
   cwd?: string;
   thread: CodexThreadSummary;
-  delivery: "started" | "queued";
+  turns: CodexThreadTurn[];
 }
 
 export function normalizeWorkspacePath(value: string): string {
@@ -52,56 +50,42 @@ export function extractThreadSummaries(value: unknown, limit = 20): CodexThreadS
     .slice(0, Math.max(1, limit));
 }
 
-export function selectLatestThread(value: unknown, cwd?: string): CodexThreadSummary | null {
-  const threads = extractThreadSummaries(value, Number.MAX_SAFE_INTEGER);
-  if (!cwd) return threads[0] ?? null;
-  return threads.find(
-    (thread) => thread.cwd && normalizeWorkspacePath(thread.cwd) === normalizeWorkspacePath(cwd),
-  ) ?? null;
-}
-
-export function extractRecentTurns(value: unknown, maxTurns = 2): CodexRecentTurn[] {
+export function extractThreadTurns(value: unknown, maxTurns = 2): CodexThreadTurn[] {
   const thread = asRecord(asRecord(value)?.thread) ?? asRecord(value) ?? {};
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
   return turns
-    .map(toRecentTurn)
-    .filter((turn): turn is CodexRecentTurn => Boolean(turn && (turn.user || turn.agent)))
+    .map(toThreadTurn)
+    .filter((turn): turn is CodexThreadTurn => Boolean(turn))
     .slice(-Math.max(1, Math.min(20, maxTurns)));
 }
 
-export function formatRecentContext(context: CodexRecentContextResult): string {
-  if (!context.thread) {
-    return context.cwd
-      ? `No Codex thread found for workspace cwd: ${context.cwd}`
-      : "No recent Codex thread found.";
-  }
-
+export function formatThreadRead(result: CodexThreadReadResult): string {
   const header = [
-    `Codex thread: ${context.thread.name ?? context.thread.preview ?? context.thread.threadId}`,
-    `Thread ID: ${context.thread.threadId}`,
-    context.cwd ? `Workspace cwd: ${context.cwd}` : undefined,
+    `Codex thread: ${result.thread.name ?? result.thread.preview ?? result.thread.threadId}`,
+    `Thread ID: ${result.thread.threadId}`,
+    result.cwd ? `Workspace cwd: ${result.cwd}` : undefined,
   ].filter((line): line is string => Boolean(line));
-  const turns = context.turns.flatMap((turn, index) => [
-    `Turn ${index + 1}:`,
+  const turns = result.turns.flatMap((turn, index) => [
+    `Turn ${index + 1}: ${turn.turnId}`,
     turn.status ? `Status: ${turn.status}` : undefined,
-    turn.user ? `User: ${turn.user}` : undefined,
-    turn.agent ? `Codex: ${turn.agent}` : undefined,
+    turn.userMessage ? `User: ${turn.userMessage}` : undefined,
+    turn.agentMessage ? `Codex: ${turn.agentMessage}` : undefined,
   ].filter((line): line is string => Boolean(line)));
   return [...header, ...(turns.length > 0 ? ["", ...turns] : ["", "No readable user/Codex turns found."])].join("\n");
 }
 
-export class CodexRecentContextService {
+export class CodexThreadService {
   private trustedWorkspaceRoots: string[] = [];
 
   constructor(private readonly client: CodexMobileBridgeApi = new CodexMobileBridgeClient()) {}
 
-  async listRecentThreads(limit = 20): Promise<CodexThreadSummary[]> {
-    const listed = await this.client.listThreads(limit);
-    return extractThreadSummaries(listed, limit);
+  async listThreads(input: { limit?: number; cwd?: string } = {}): Promise<CodexThreadSummary[]> {
+    const listed = await this.client.listThreads(input);
+    return extractThreadSummaries(listed, input.limit ?? 20);
   }
 
   async listExactWorkspaceRoots(): Promise<readonly string[]> {
-    const threads = await this.listRecentThreads(20);
+    const threads = await this.listThreads({ limit: 100 });
     this.trustedWorkspaceRoots = Array.from(new Set(
       threads.map((thread) => thread.cwd).filter((cwd): cwd is string => Boolean(cwd)),
     ));
@@ -112,44 +96,27 @@ export class CodexRecentContextService {
     return this.trustedWorkspaceRoots;
   }
 
-  async read(input: {
-    threadId?: string;
-    cwd?: string;
-    maxTurns?: number;
-  } = {}): Promise<CodexRecentContextResult> {
-    let thread: CodexThreadSummary | null;
-
-    if (input.threadId) {
-      const read = await this.client.readThread(input.threadId);
-      thread = threadFromReadResponse(read) ?? { threadId: input.threadId };
-      return {
-        cwd: thread.cwd,
-        thread,
-        turns: extractRecentTurns(read, input.maxTurns ?? 2),
-      };
-    }
-
-    const listed = await this.client.listThreads(20);
-    thread = selectLatestThread(listed, input.cwd);
-    if (!thread) return { cwd: input.cwd, thread: null, turns: [] };
-
-    const read = await this.client.readThread(thread.threadId);
-    const readThread = threadFromReadResponse(read);
-    thread = readThread ? { ...thread, ...readThread } : thread;
+  async readThread(threadId: string, maxTurns = 2): Promise<CodexThreadReadResult> {
+    const read = await this.client.readThread(threadId);
+    const thread = threadFromReadResponse(read);
+    if (!thread) throw new Error(`Codex Mobile returned no thread for ${threadId}.`);
     return {
-      cwd: thread.cwd ?? input.cwd,
+      cwd: thread.cwd,
       thread,
-      turns: extractRecentTurns(read, input.maxTurns ?? 2),
+      turns: extractThreadTurns(read, maxTurns),
     };
   }
 
-  async sendMessage(threadId: string, message: string): Promise<CodexSendMessageResult> {
-    const delivery = await this.client.sendMessage(threadId, message);
-    return {
-      cwd: delivery.cwd,
-      thread: { threadId: delivery.threadId, cwd: delivery.cwd },
-      delivery: delivery.delivery,
-    };
+  dispatch(input: CodexDispatchRequest): Promise<CodexDispatchResult> {
+    return this.client.dispatch(input);
+  }
+
+  turnStatus(threadId: string, turnId?: string): Promise<CodexTurnStatusResult> {
+    return this.client.turnStatus(threadId, turnId);
+  }
+
+  interrupt(threadId: string, turnId: string): Promise<CodexTurnStatusResult> {
+    return this.client.interrupt(threadId, turnId);
   }
 
   close(): Promise<void> {
@@ -159,12 +126,14 @@ export class CodexRecentContextService {
 
 function threadFromReadResponse(value: unknown): CodexThreadSummary | null {
   const record = asRecord(asRecord(value)?.thread) ?? asRecord(value);
+  if (!record) return null;
   return toThreadSummary(record);
 }
 
 function toThreadSummary(value: unknown): CodexThreadSummary | null {
   const record = asRecord(value);
-  const threadId = stringValue(record?.id ?? record?.threadId);
+  if (!record) return null;
+  const threadId = stringValue(record.id ?? record.threadId);
   if (!threadId) return null;
   return {
     threadId,
@@ -172,12 +141,14 @@ function toThreadSummary(value: unknown): CodexThreadSummary | null {
     name: trimAndLimit(stringValue(record?.name), 200) || undefined,
     preview: trimAndLimit(stringValue(record?.preview), 500) || undefined,
     updatedAt: timestampValue(record?.updatedAt ?? record?.updated_at),
+    status: threadStatus(record),
   };
 }
 
-function toRecentTurn(value: unknown): CodexRecentTurn | null {
+function toThreadTurn(value: unknown): CodexThreadTurn | null {
   const record = asRecord(value);
-  if (!record) return null;
+  const turnId = stringValue(record?.id);
+  if (!record || !turnId) return null;
   const userParts: string[] = [];
   const agentParts: string[] = [];
   const items = Array.isArray(record.items) ? record.items : [];
@@ -192,14 +163,17 @@ function toRecentTurn(value: unknown): CodexRecentTurn | null {
     }
   }
   if (userParts.length === 0 && agentParts.length === 0) return null;
-  const turnId = stringValue(record.id);
-  const status = stringValue(record.status);
   return {
-    ...(turnId ? { turnId } : {}),
-    ...(status ? { status } : {}),
-    user: trimAndLimit(userParts.join("\n\n")) || undefined,
-    agent: trimAndLimit(agentParts.join("\n\n")) || undefined,
+    turnId,
+    ...(stringValue(record.status) ? { status: stringValue(record.status) } : {}),
+    userMessage: trimAndLimit(userParts.join("\n\n")) || undefined,
+    agentMessage: trimAndLimit(agentParts.join("\n\n")) || undefined,
   };
+}
+
+function threadStatus(record: Record<string, unknown>): string | undefined {
+  const status = asRecord(record.status);
+  return stringValue(status?.type ?? record.status);
 }
 
 function collectText(value: unknown): string {

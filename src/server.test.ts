@@ -22,16 +22,22 @@ test("open_workspace keeps lifecycle flags out of model output and preserves com
   const repeated = await callOpen(context.client, context.project, "chat-1");
 
   const tools = await context.client.listTools();
-  assert.ok(tools.tools.some((tool) => tool.name === "codex_list_recent_threads"));
-  assert.ok(tools.tools.some((tool) => tool.name === "codex_recent_context"));
-  assert.ok(tools.tools.some((tool) => tool.name === "codex_send_message"));
-  assert.equal(tools.tools.some((tool) => tool.name === "codex_turn_status"), false);
+  const names = new Set(tools.tools.map((tool) => tool.name));
+  for (const name of ["codex_list_threads", "codex_read_thread", "codex_dispatch", "codex_turn_status", "codex_interrupt"]) {
+    assert.equal(names.has(name), true, `${name} should be exposed`);
+  }
+  for (const name of ["codex_list_recent_threads", "codex_recent_context", "codex_send_message"]) {
+    assert.equal(names.has(name), false, `${name} must be removed`);
+  }
   const openTool = tools.tools.find((tool) => tool.name === "open_workspace");
-  const sendTool = tools.tools.find((tool) => tool.name === "codex_send_message");
-  const sendOutputProperties = (sendTool?.outputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
-  assert.equal(Boolean(sendOutputProperties && "delivery" in sendOutputProperties), true);
-  assert.equal(Boolean(sendOutputProperties && "turnId" in sendOutputProperties), false);
-  assert.equal(Boolean(sendOutputProperties && "status" in sendOutputProperties), false);
+  const dispatchTool = tools.tools.find((tool) => tool.name === "codex_dispatch");
+  const dispatchInputProperties = (dispatchTool?.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  const dispatchOutputProperties = (dispatchTool?.outputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  assert.equal(Boolean(dispatchInputProperties && "target" in dispatchInputProperties), true);
+  assert.equal(Boolean(dispatchInputProperties && "mode" in dispatchInputProperties), true);
+  assert.equal(Boolean(dispatchOutputProperties && "turnId" in dispatchOutputProperties), true);
+  assert.equal(Boolean(dispatchOutputProperties && "state" in dispatchOutputProperties), true);
+  assert.equal(Boolean(dispatchOutputProperties && "delivery" in dispatchOutputProperties), false);
   const outputProperties = (openTool?.outputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
   assert.equal(outputProperties && "workspaceReused" in outputProperties, false);
   assert.equal(outputProperties && "includeBootstrapContext" in outputProperties, false);
@@ -74,18 +80,18 @@ test("readonly mode exposes inspection and Codex bridge tools without mutation o
 
   assert.equal(
     context.client.getServerVersion()?.description,
-    "Local project context and Codex conversation bridge for ChatGPT. Discover Codex threads, inspect their project workspaces read-only, and forward user-confirmed prompts to existing Codex threads.",
+    "Local project context and native Codex thread/turn control for ChatGPT. Discover and read threads, start or queue turns, steer active turns, inspect factual status, and interrupt exact turns through Codex Mobile.",
   );
   assert.equal(
     context.client.getInstructions(),
     [
       "Use DevCodex when the request concerns the user's local development projects or Codex Desktop/TUI sessions.",
-      "If the relevant project or thread is unknown, use codex_list_recent_threads to discover recent Codex threads. Use threadId for Codex conversation context and cwd for the corresponding local workspace.",
-      "Use codex_recent_context when the request depends on what Codex recently discussed or did. Use open_workspace only when project files or Git state need to be inspected, and reuse the returned workspaceId for continued work in that project.",
+      "Use codex_list_threads to discover native Codex threads, optionally filtered by exact cwd, then use codex_read_thread for recent meaningful turns. Thread discovery does not require open_workspace.",
+      "Use open_workspace only when project files or Git state need inspection. Reuse its workspaceId for continued local work or when codex_dispatch creates a new thread for that workspace.",
       "Follow instructions and relevant skills returned by open_workspace.",
       "Use read, grep, glob, and ls for read-only workspace inspection.",
       'If the user refers to "my Obsidian", Obsidian notes, or an Obsidian Vault, use the default Vault workspace at D:\\Obsidian\\ABCDE. Call open_workspace with that path once, then reuse the returned workspaceId. Only ask for a Vault path if opening that workspace is rejected or unavailable. Use workspace file tools such as grep, read, glob, and ls for ordinary Markdown inspection; use the obsidian-cli skill for Vault-semantic operations.',
-      "Only use codex_send_message when the user explicitly asks or confirms that a prompt should be forwarded to Codex. Forward it through Codex Mobile to the selected existing thread. Codex Mobile owns subsequent execution, queueing, approvals, and live status. Do not change Codex sandbox, approval, or permission settings, and never auto-approve approval requests.",
+      "Only use codex_dispatch when the user explicitly asks or confirms the exact prompt and delivery mode. start requires an idle existing thread or creates a real new thread; queue uses Codex Mobile's queue; steer changes only the real active turn. Use codex_turn_status to inspect state and codex_interrupt only for an explicitly identified active turn. Never alter Codex sandbox, approval, or permission settings or auto-approve requests.",
     ].join("\n\n"),
   );
 
@@ -95,9 +101,11 @@ test("readonly mode exposes inspection and Codex bridge tools without mutation o
     "grep",
     "glob",
     "ls",
-    "codex_list_recent_threads",
-    "codex_recent_context",
-    "codex_send_message",
+    "codex_list_threads",
+    "codex_read_thread",
+    "codex_dispatch",
+    "codex_turn_status",
+    "codex_interrupt",
   ]) {
     assert.equal(names.has(name), true, `${name} should be exposed in readonly mode`);
   }
@@ -118,9 +126,16 @@ test("mutable tools require an explicit local-operation request in their descrip
   const codex = await fixture(t, { toolMode: "codex" });
   const codexTools = new Map((await codex.client.listTools()).tools.map((tool) => [tool.name, tool]));
 
+  for (const name of ["grep", "glob", "ls"]) {
+    const tool = codexTools.get(name);
+    assert.ok(tool, `${name} should be exposed in codex mode`);
+    assert.equal(tool.annotations?.readOnlyHint, true);
+  }
   for (const name of ["apply_patch", "exec_command", "write_stdin"]) {
     assert.match(codexTools.get(name)?.description ?? "", /user explicitly/i);
   }
+  assert.match(codex.client.getInstructions() ?? "", /Prefer read, grep, glob, and ls for read-only workspace inspection/);
+  assert.match(codex.client.getInstructions() ?? "", /Do not use exec_command merely to replace read-only workspace tools/);
 });
 
 test("concurrent checkout opens return one full context and one reuse instruction", async (t) => {

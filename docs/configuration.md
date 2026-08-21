@@ -100,10 +100,10 @@ MCP clients discover metadata from:
 
 | Value | Behavior |
 | --- | --- |
-| `readonly` | Exposes workspace inspection tools (`open_workspace`, `read`, `grep`, `glob`, `ls`), change review, and the Codex bridge tools. It does not expose file mutation or shell tools; use `codex_send_message` to ask the matched Codex Desktop/TUI thread to modify files. |
+| `readonly` | Exposes workspace inspection tools (`open_workspace`, `read`, `grep`, `glob`, `ls`), change review, and the Codex bridge tools. It does not expose file mutation or shell tools; use `codex_dispatch` with an explicit target and mode to ask Codex Mobile to start, queue, or steer work. |
 | `minimal` | Default. Exposes `open_workspace`, `read`, `write`, `edit`, and `bash`. Clients use `bash` with tools such as `rg`, `find`, and `ls` for inspection. |
 | `full` | Exposes the minimal tools plus dedicated `grep`, `glob`, and `ls` tools. |
-| `codex` | Experimental. Exposes `open_workspace`, `read`, `apply_patch`, `exec_command`, and `write_stdin`. Existing mutation and shell tools are hidden. |
+| `codex` | Experimental Codex-style surface. Exposes `open_workspace`, `read`, `grep`, `glob`, `ls`, `apply_patch`, `exec_command`, and `write_stdin`. Read-only discovery uses dedicated workspace tools; existing `write`, `edit`, and `bash` tools remain hidden. |
 
 `DEVSPACE_MINIMAL_TOOLS` remains a backward-compatible alias when
 `DEVSPACE_TOOL_MODE` is unset: `1` selects `minimal` and `0` selects `full`.
