@@ -1,6 +1,6 @@
 <p align="center">
   <picture>
-    <img src="https://raw.githubusercontent.com/Waishnav/devspace/main/docs/assets/devspace-logo-light.png" alt="DevSpace logo" width="140">
+    <img src="https://raw.githubusercontent.com/CYZice/devs-codex/main/docs/assets/devspace-logo-light.png" alt="DevSpace logo" width="140">
   </picture>
 </p>
 
@@ -10,11 +10,11 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@waishnav/devspace"><img alt="npm" src="https://img.shields.io/npm/v/%40waishnav%2Fdevspace?style=flat-square" /></a>
-  <a href="https://github.com/Waishnav/devspace/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Waishnav/devspace/ci.yml?style=flat-square&branch=main" /></a>
-  <a href="https://github.com/Waishnav/devspace/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/npm/l/%40waishnav%2Fdevspace?style=flat-square" /></a>
+  <a href="https://github.com/CYZice/devs-codex/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/CYZice/devs-codex/ci.yml?style=flat-square&branch=main" /></a>
+  <a href="https://github.com/CYZice/devs-codex/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/npm/l/%40waishnav%2Fdevspace?style=flat-square" /></a>
 </p>
 
-[![DevSpace connected to ChatGPT](https://raw.githubusercontent.com/Waishnav/devspace/main/docs/assets/devspace-screenshot.png)](https://raw.githubusercontent.com/Waishnav/devspace/main/docs/assets/devspace-screenshot.png)
+[![DevSpace connected to ChatGPT](https://raw.githubusercontent.com/CYZice/devs-codex/main/docs/assets/devspace-screenshot.png)](https://raw.githubusercontent.com/CYZice/devs-codex/main/docs/assets/devspace-screenshot.png)
 
 **Give ChatGPT a secure connection to your own machine and Turn ChatGPT into Codex**
 
@@ -158,6 +158,82 @@ For a normal ChatGPT coding session:
 4. Approve the connection with the Owner password.
 5. Ask ChatGPT to open a project inside one of your allowed roots.
 
+## Architecture
+
+DevSpace is a local execution layer for MCP hosts. The host remains the
+orchestrator: it chooses tools, asks for user confirmation, and presents
+results. DevSpace provides the workspace-scoped capabilities and enforces the
+local boundaries around them.
+
+```text
+ChatGPT / Claude / another MCP host
+                |
+        Streamable HTTP MCP server
+                |
+  +-------------+------------------+
+  |                                |
+Workspace and policy layer      Tool adapters
+  |                                |
+  |                         files, search, shell,
+  |                         Git, artifacts, agents
+  |
+SQLite-backed local state
+  |
+approved roots, workspaces, worktrees,
+process sessions, review checkpoints
+```
+
+### Request flow
+
+1. The host connects to the `/mcp` endpoint and completes Owner-password
+   authentication.
+2. `open_workspace` resolves a checkout or isolated Git worktree under an
+   approved root. It loads `AGENTS.md`, `CLAUDE.md`, and applicable skills so
+   the host receives project-specific instructions.
+3. Read-only operations use workspace-aware file, search, and directory tools.
+   Mutating operations go through explicit patch, write, shell, Git, process,
+   or artifact tools and return inspectable results.
+4. Long-running commands and bounded subagents are tracked as process or agent
+   sessions. Their lifecycle, failures, and ownership remain visible to the
+   host instead of being hidden inside an autonomous loop.
+5. Change review uses persisted checkpoints so the host can show a coherent
+   diff relative to the last review point.
+
+### Core boundaries
+
+- **Allowed roots:** every workspace path is resolved and checked against a
+  configured filesystem root; a workspace is not the same thing as an allowed
+  root.
+- **Workspace lifecycle:** checkout mode works in an existing directory;
+  worktree mode creates an isolated Git worktree for parallel work.
+- **Local authority:** shell commands run with the user's local authority, so
+  authentication, credentials, tunnels, and destructive actions stay explicit.
+- **Provider adapters:** Codex, Claude, OpenCode, Pi, ACP, and other runtimes
+  are translated at the edges. Provider-specific behavior does not define the
+  core workspace model.
+- **Artifacts and review:** generated or incoming files and change summaries
+  use dedicated paths rather than being smuggled through ordinary text or
+  shell arguments.
+
+### Repository map
+
+| Area | Responsibility |
+| --- | --- |
+| `src/server.ts` | MCP server setup, tool registration, instructions, and responses |
+| `src/workspaces.ts` and `src/roots.ts` | Workspace lifecycle, instruction loading, and path containment |
+| `src/process-sessions.ts` | Long-running process lifecycle and I/O |
+| `src/git.ts` and `src/git-worktrees.ts` | Git inspection and isolated worktrees |
+| `src/local-agent-*.ts` | Bounded local-agent providers, runtimes, and lifecycle |
+| `src/artifact-*.ts` and `src/incoming-artifacts.ts` | Artifact exchange and downloads |
+| `src/review-checkpoints.ts` | Persisted change-review state |
+| `src/db/` | SQLite schema and migrations for local state |
+| `src/ui/` | MCP host widgets and change-review presentation |
+| `desktop/` | Native desktop process adapters and packaging assets |
+
+The design goal is a small set of composable, inspectable primitives. A host
+can combine them into a coding workflow without giving DevSpace hidden control
+over provider permissions, tunnel ownership, or user approval decisions.
+
 ## Platform Support
 
 DevSpace supports Linux, macOS, and Windows environments with a Bash-compatible
@@ -178,12 +254,12 @@ devspace doctor
 
 ## Documentation
 
-- [Setup Guide](https://github.com/Waishnav/devspace/blob/main/docs/setup.md)
-- [ChatGPT Coding Workflow](https://github.com/Waishnav/devspace/blob/main/docs/chatgpt-coding-workflow.md)
-- [Configuration Reference](https://github.com/Waishnav/devspace/blob/main/docs/configuration.md)
-- [Native File Download](https://github.com/Waishnav/devspace/blob/main/docs/artifact-exchange.md)
-- [Security Model](https://github.com/Waishnav/devspace/blob/main/docs/security.md)
-- [Troubleshooting Gotchas](https://github.com/Waishnav/devspace/blob/main/docs/gotchas.md)
+- [Setup Guide](https://github.com/CYZice/devs-codex/blob/main/docs/setup.md)
+- [ChatGPT Coding Workflow](https://github.com/CYZice/devs-codex/blob/main/docs/chatgpt-coding-workflow.md)
+- [Configuration Reference](https://github.com/CYZice/devs-codex/blob/main/docs/configuration.md)
+- [Native File Download](https://github.com/CYZice/devs-codex/blob/main/docs/artifact-exchange.md)
+- [Security Model](https://github.com/CYZice/devs-codex/blob/main/docs/security.md)
+- [Troubleshooting Gotchas](https://github.com/CYZice/devs-codex/blob/main/docs/gotchas.md)
 
 ## Philosophy
 
