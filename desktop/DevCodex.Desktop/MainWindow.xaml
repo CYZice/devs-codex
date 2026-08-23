@@ -94,6 +94,7 @@
                         <StackPanel Orientation="Horizontal"><TextBlock Text="●" FontSize="9" Foreground="{Binding OverallStatusBrush}" VerticalAlignment="Center" Margin="0,0,9,0" /><TextBlock Text="Last error" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource SecondaryText}" /><TextBlock Text="{Binding LastError, TargetNullValue=None}" FontSize="11.5" Margin="10,0,0,0" Foreground="{StaticResource PrimaryText}" TextTrimming="CharacterEllipsis" /></StackPanel>
                     </Border>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" IsEnabled="{Binding LifecycleEnabled}">
+                        <Button Style="{StaticResource SecondaryButton}" Content="Start all" Click="StartAll_Click" Margin="0,0,8,0" />
                         <Button Style="{StaticResource SecondaryButton}" Content="Stop all" Click="StopAll_Click" Margin="0,0,8,0" />
                         <Button Style="{StaticResource PrimaryButton}" Content="Restart all" Click="RestartAll_Click" />
                     </StackPanel>

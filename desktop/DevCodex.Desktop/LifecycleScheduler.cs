@@ -62,6 +62,53 @@ public sealed class LifecycleScheduler : IDisposable
     public void Dispose() => _gate.Dispose();
 }
 
+public sealed record RecoveryDecision(bool ShouldRecover, int Attempt)
+{
+    public static readonly RecoveryDecision None = new(false, 0);
+}
+
+public sealed class ComponentRecoveryTracker
+{
+    private readonly int _failureThreshold;
+    private readonly TimeSpan[] _retryDelays;
+    private int _consecutiveFailures;
+    private int _attempts;
+    private DateTimeOffset _nextAttemptAt = DateTimeOffset.MinValue;
+
+    public ComponentRecoveryTracker(int failureThreshold = 3, params TimeSpan[] retryDelays)
+    {
+        if (failureThreshold < 1) throw new ArgumentOutOfRangeException(nameof(failureThreshold));
+        _failureThreshold = failureThreshold;
+        _retryDelays = retryDelays.Length == 0
+            ? [TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)]
+            : retryDelays;
+    }
+
+    public RecoveryDecision Observe(bool healthy, DateTimeOffset now)
+    {
+        if (healthy)
+        {
+            Reset();
+            return RecoveryDecision.None;
+        }
+
+        _consecutiveFailures++;
+        if (_consecutiveFailures < _failureThreshold || _attempts >= _retryDelays.Length || now < _nextAttemptAt)
+            return RecoveryDecision.None;
+
+        var attempt = ++_attempts;
+        _nextAttemptAt = now + _retryDelays[attempt - 1];
+        return new(true, attempt);
+    }
+
+    public void Reset()
+    {
+        _consecutiveFailures = 0;
+        _attempts = 0;
+        _nextAttemptAt = DateTimeOffset.MinValue;
+    }
+}
+
 internal static class UiThread
 {
     public static void Post(Action action)

@@ -6,12 +6,31 @@ namespace DevCodex.Desktop;
 
 public partial class App : System.Windows.Application
 {
+    private const string InstanceMutexName = @"Local\DevCodex.Desktop.Singleton";
+    private const string ActivationEventName = @"Local\DevCodex.Desktop.Activate";
     private ProcessSupervisor? _supervisor;
     private TrayIconService? _tray;
+    private Mutex? _instanceMutex;
+    private EventWaitHandle? _activationEvent;
+    private CancellationTokenSource? _activationCancellation;
+    private Task? _activationWatcher;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        _instanceMutex = new Mutex(true, InstanceMutexName, out var isPrimaryInstance);
+        if (!isPrimaryInstance)
+        {
+            try { EventWaitHandle.OpenExisting(ActivationEventName).Set(); }
+            catch (WaitHandleCannotBeOpenedException) { }
+            _instanceMutex.Dispose();
+            _instanceMutex = null;
+            Shutdown();
+            return;
+        }
+
+        _activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEventName);
+        _activationCancellation = new CancellationTokenSource();
         var settingsStore = new SettingsStore();
         var settings = settingsStore.Load();
         var backendConfig = new BackendConfigService(settings, new SecretStore());
@@ -25,11 +44,29 @@ public partial class App : System.Windows.Application
         var window = new MainWindow(_supervisor, settingsStore, backendConfig, logs);
         _tray = new TrayIconService(window, _supervisor, logs, ExitAsync);
         window.Show();
+        WatchForActivation(window, _supervisor, _activationCancellation.Token);
         if (uiOnly) await _supervisor.ObserveAllAsync();
         else if (lifecycleSmokeTest) await RunLifecycleSmokeTestAsync(_supervisor, logs);
         else _supervisor.SubmitStartAll();
         if (uiSmokeTest) await RunUiSmokeTestAsync(window, settingsStore, backendConfig, logs);
         if (snapshotArgument is not null) await SaveUiSnapshotAsync(window, snapshotArgument["--ui-snapshot=".Length..]);
+    }
+
+    private void WatchForActivation(MainWindow window, ProcessSupervisor supervisor, CancellationToken token)
+    {
+        var activationEvent = _activationEvent!;
+        _activationWatcher = Task.Run(() =>
+        {
+            var handles = new WaitHandle[] { activationEvent, token.WaitHandle };
+            while (WaitHandle.WaitAny(handles) == 0)
+            {
+                UiThread.Post(() =>
+                {
+                    window.ShowAndActivate();
+                    supervisor.SubmitStartAll();
+                });
+            }
+        }, CancellationToken.None);
     }
 
     private static async Task SaveUiSnapshotAsync(Window window, string path)
@@ -94,8 +131,14 @@ public partial class App : System.Windows.Application
     private async Task ExitAsync()
     {
         if (_supervisor is not null) await _supervisor.RequestStopAllAsync().ConfigureAwait(false);
+        _activationCancellation?.Cancel();
+        if (_activationWatcher is not null) await _activationWatcher.ConfigureAwait(false);
         UiThread.Post(() =>
         {
+            _activationEvent?.Dispose();
+            _activationCancellation?.Dispose();
+            _instanceMutex?.ReleaseMutex();
+            _instanceMutex?.Dispose();
             _tray?.Dispose();
             Shutdown();
         });

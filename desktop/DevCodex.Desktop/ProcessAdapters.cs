@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace DevCodex.Desktop;
 
@@ -29,17 +30,21 @@ public sealed class RuntimeSecrets
 public abstract class ProcessComponentAdapter
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ManagedProcessRegistry _registry;
     protected Process? Process;
     protected readonly RollingLog Log;
     protected readonly RollingLog Controller;
     public ComponentStatus Status { get; }
     public bool HasManagedProcess => Process is { HasExited: false };
+    public bool IsHealthy { get; private set; }
+    public bool IsExternalProcess { get; private set; }
 
-    protected ProcessComponentAdapter(ComponentStatus status, RollingLog log, RollingLog controller)
+    protected ProcessComponentAdapter(ComponentStatus status, RollingLog log, RollingLog controller, ManagedProcessRegistry registry)
     {
         Status = status;
         Log = log;
         Controller = controller;
+        _registry = registry;
     }
 
     protected abstract ProcessStartInfo CreateStartInfo();
@@ -52,6 +57,7 @@ public abstract class ProcessComponentAdapter
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            TryAdoptRecordedProcess();
             if (Process is { HasExited: false })
             {
                 var healthy = await ProbeAsync(cancellationToken).ConfigureAwait(false);
@@ -61,12 +67,19 @@ public abstract class ProcessComponentAdapter
                     : ComponentOperationResult.Failure($"{Status.Name} is already running but is unhealthy.");
             }
 
-            if (await ProbeAsync(cancellationToken).ConfigureAwait(false))
+            var externalHealthy = await ProbeAsync(cancellationToken).ConfigureAwait(false);
+            if (externalHealthy)
             {
                 const string externalMessage = "A healthy external process was detected and will not be adopted or terminated.";
                 Publish(ComponentProcessState.External, true, externalMessage);
                 Controller.Write($"{Status.Name}: external process detected; start skipped");
                 return ComponentOperationResult.Success(externalMessage, isExternal: true);
+            }
+            if (IsExternalProcess)
+            {
+                const string externalOwnerMessage = "An unhealthy external process is still the recorded owner. Restart it explicitly before DevCodex starts a replacement.";
+                Publish(ComponentProcessState.External, false, externalOwnerMessage);
+                return ComponentOperationResult.Failure(externalOwnerMessage);
             }
 
             Publish(ComponentProcessState.Starting, null, null);
@@ -77,6 +90,7 @@ public abstract class ProcessComponentAdapter
             Process = started;
 
             if (!started.Start()) throw new InvalidOperationException($"Unable to start {Status.Name}.");
+            _registry.Record(Status.Component, started);
             started.BeginOutputReadLine();
             started.BeginErrorReadLine();
             Controller.Write($"{Status.Name}: Stopped -> Starting (PID {started.Id})");
@@ -91,6 +105,13 @@ public abstract class ProcessComponentAdapter
                     return ComponentOperationResult.Success($"{Status.Name} is ready.");
                 }
                 await Task.Delay(750, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (!started.HasExited && await ProbeAsync(cancellationToken).ConfigureAwait(false))
+            {
+                Publish(ComponentProcessState.Running, true, null);
+                Controller.Write($"{Status.Name}: became ready at the startup deadline");
+                return ComponentOperationResult.Success($"{Status.Name} is ready.");
             }
 
             var message = $"{Status.Name} did not become ready within {ReadinessSeconds} seconds.";
@@ -113,16 +134,19 @@ public abstract class ProcessComponentAdapter
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            TryAdoptRecordedProcess();
             if (Process is not { HasExited: false } process)
             {
-                if (await ProbeAsync(cancellationToken).ConfigureAwait(false))
+                var externalHealthy = await ProbeAsync(cancellationToken).ConfigureAwait(false);
+                if (externalHealthy || IsExternalProcess)
                 {
-                    const string message = "A healthy external process was detected and will not be terminated.";
-                    Publish(ComponentProcessState.External, true, message);
+                    const string message = "An external process was detected and will not be terminated.";
+                    Publish(ComponentProcessState.External, externalHealthy, message);
                     Controller.Write($"{Status.Name}: stop refused for external process");
                     return ComponentOperationResult.Failure(message);
                 }
 
+                _registry.Remove(Status.Component);
                 Publish(ComponentProcessState.Stopped, null, null);
                 return ComponentOperationResult.Success($"{Status.Name} is already stopped.");
             }
@@ -139,8 +163,10 @@ public abstract class ProcessComponentAdapter
                 return ComponentOperationResult.Failure(message);
             }
 
+            var processId = process.Id;
             process.Dispose();
             if (ReferenceEquals(Process, process)) Process = null;
+            _registry.Remove(Status.Component, processId);
             Publish(ComponentProcessState.Stopped, null, null);
             Controller.Write($"{Status.Name}: stopped");
             return ComponentOperationResult.Success($"{Status.Name} stopped.");
@@ -157,9 +183,12 @@ public abstract class ProcessComponentAdapter
 
     public async Task CheckHealthAsync(CancellationToken cancellationToken = default)
     {
+        TryAdoptRecordedProcess();
+        var wasExternal = Process is null && IsExternalProcess;
         var healthy = await ProbeAsync(cancellationToken).ConfigureAwait(false);
         if (Process is { HasExited: false }) Publish(ComponentProcessState.Running, healthy, healthy ? null : Status.Error);
         else if (healthy) Publish(ComponentProcessState.External, true, "A healthy external process was detected and will not be adopted or terminated.");
+        else if (wasExternal) Publish(ComponentProcessState.External, false, "The external process is no longer healthy and cannot be managed safely.");
         else Publish(ComponentProcessState.Stopped, null, null);
     }
 
@@ -170,12 +199,15 @@ public abstract class ProcessComponentAdapter
         if (!ReferenceEquals(Process, exitedProcess)) return;
         var exitCode = SafeExitCode(exitedProcess);
         var message = $"{Status.Name} exited with code {exitCode}.";
+        _registry.Remove(Status.Component, SafeProcessId(exitedProcess));
         Publish(ComponentProcessState.Exited, false, message);
         Controller.Write($"{Status.Name}: Running -> Exited ({exitCode})");
     }
 
     private void Publish(ComponentProcessState processState, bool? healthy, string? error)
     {
+        IsHealthy = healthy == true;
+        IsExternalProcess = processState == ComponentProcessState.External;
         UiThread.Post(() =>
         {
             Status.ProcessState = processState;
@@ -192,13 +224,42 @@ public abstract class ProcessComponentAdapter
     }
 
     private static int SafeExitCode(Process process) { try { return process.ExitCode; } catch { return -1; } }
+    private static int? SafeProcessId(Process process) { try { return process.Id; } catch { return null; } }
+
+    private void TryAdoptRecordedProcess()
+    {
+        if (Process is { HasExited: false } || !_registry.TryGet(Status.Component, out var record)) return;
+        try
+        {
+            var candidate = Process.GetProcessById(record.ProcessId);
+            var expectedExecutable = Path.GetFullPath(CreateStartInfo().FileName);
+            var actualExecutable = Path.GetFullPath(candidate.MainModule?.FileName ?? "");
+            var startDifference = Math.Abs((candidate.StartTime.ToUniversalTime() - record.StartTimeUtc).TotalSeconds);
+            if (candidate.HasExited || startDifference > 1 || !actualExecutable.Equals(expectedExecutable, StringComparison.OrdinalIgnoreCase))
+            {
+                candidate.Dispose();
+                _registry.Remove(Status.Component, record.ProcessId);
+                return;
+            }
+
+            candidate.EnableRaisingEvents = true;
+            candidate.Exited += (_, _) => HandleExit(candidate);
+            Process = candidate;
+            Controller.Write($"{Status.Name}: adopted recorded PID {candidate.Id}");
+        }
+        catch
+        {
+            _registry.Remove(Status.Component, record.ProcessId);
+        }
+    }
 }
 
 public sealed class DevCodexAdapter : ProcessComponentAdapter
 {
     private readonly DesktopSettings _settings;
     private readonly RuntimeSecrets _runtime;
-    public DevCodexAdapter(DesktopSettings settings, RuntimeSecrets runtime, LogManager logs) : base(new(ManagedComponent.DevCodex, "DevCodex", "D"), logs["devcodex"], logs["controller"]) { _settings = settings; _runtime = runtime; }
+    public DevCodexAdapter(DesktopSettings settings, RuntimeSecrets runtime, LogManager logs, ManagedProcessRegistry registry) : base(new(ManagedComponent.DevCodex, "DevCodex", "D"), logs["devcodex"], logs["controller"], registry) { _settings = settings; _runtime = runtime; }
+    protected override int ReadinessSeconds => 75;
     protected override ProcessStartInfo CreateStartInfo()
     {
         var info = BaseInfo(_settings.NodeExecutable, _settings.DevCodexRoot);
@@ -221,7 +282,7 @@ public sealed class TunnelAdapter : ProcessComponentAdapter
     private readonly DesktopSettings _settings;
     private readonly BackendConfigService _config;
     private readonly RuntimeSecrets _runtime;
-    public TunnelAdapter(DesktopSettings settings, BackendConfigService config, RuntimeSecrets runtime, LogManager logs) : base(new(ManagedComponent.Tunnel, "Secure MCP Tunnel", "↗", true), logs["tunnel"], logs["controller"]) { _settings = settings; _config = config; _runtime = runtime; }
+    public TunnelAdapter(DesktopSettings settings, BackendConfigService config, RuntimeSecrets runtime, LogManager logs, ManagedProcessRegistry registry) : base(new(ManagedComponent.Tunnel, "Secure MCP Tunnel", "↗", true), logs["tunnel"], logs["controller"], registry) { _settings = settings; _config = config; _runtime = runtime; }
     protected override ProcessStartInfo CreateStartInfo()
     {
         var apiKey = _config.GetTunnelApiKey() ?? throw new InvalidOperationException("Tunnel Runtime API Key is not configured.");
@@ -231,14 +292,14 @@ public sealed class TunnelAdapter : ProcessComponentAdapter
         info.Environment["CONTROL_PLANE_API_KEY"] = apiKey; info.Environment["DEVSPACE_TUNNEL_AUTH_TOKEN"] = _runtime.TunnelAuthToken;
         return info;
     }
-    protected override Task<bool> ProbeAsync(CancellationToken token) => Health.HttpAsync("http://127.0.0.1:8080/readyz", token);
+    protected override Task<bool> ProbeAsync(CancellationToken token) => Health.AllHttpAsync(token, "http://127.0.0.1:8080/readyz", "http://127.0.0.1:7676/healthz");
 }
 
 public sealed class MobileAdapter : ProcessComponentAdapter
 {
     private readonly DesktopSettings _settings;
     private readonly BackendConfigService _config;
-    public MobileAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs) : base(new(ManagedComponent.Mobile, "Codex Mobile", "M"), logs["mobile"], logs["controller"]) { _settings = settings; _config = config; }
+    public MobileAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs, ManagedProcessRegistry registry) : base(new(ManagedComponent.Mobile, "Codex Mobile", "M"), logs["mobile"], logs["controller"], registry) { _settings = settings; _config = config; }
     protected override ProcessStartInfo CreateStartInfo()
     {
         var password = _config.GetMobilePassword() ?? throw new InvalidOperationException("Codex Mobile password is not configured.");
@@ -255,7 +316,7 @@ public sealed class FrpcAdapter : ProcessComponentAdapter
 {
     private readonly DesktopSettings _settings;
     private readonly BackendConfigService _config;
-    public FrpcAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs) : base(new(ManagedComponent.Frpc, "FRPC", "F", true), logs["frpc"], logs["controller"]) { _settings = settings; _config = config; }
+    public FrpcAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs, ManagedProcessRegistry registry) : base(new(ManagedComponent.Frpc, "FRPC", "F", true), logs["frpc"], logs["controller"], registry) { _settings = settings; _config = config; }
     protected override ProcessStartInfo CreateStartInfo()
     {
         var info = DevCodexAdapter.BaseInfo(_settings.FrpcExecutable, Path.GetDirectoryName(_settings.FrpcExecutable)!);
@@ -275,6 +336,74 @@ internal static class Health
     {
         try { using var response = await Client.GetAsync(url, token).ConfigureAwait(false); return response.IsSuccessStatusCode; }
         catch { return false; }
+    }
+
+    public static async Task<bool> AllHttpAsync(CancellationToken token, params string[] urls)
+    {
+        var checks = await Task.WhenAll(urls.Select(url => HttpAsync(url, token))).ConfigureAwait(false);
+        return checks.All(result => result);
+    }
+}
+
+public sealed record ManagedProcessRecord(int ProcessId, DateTime StartTimeUtc, string ExecutablePath);
+
+public sealed class ManagedProcessRegistry
+{
+    private readonly object _sync = new();
+    private readonly string _path;
+    private Dictionary<ManagedComponent, ManagedProcessRecord> _records;
+
+    public ManagedProcessRegistry(string path)
+    {
+        _path = path;
+        try
+        {
+            _records = File.Exists(path)
+                ? JsonSerializer.Deserialize<Dictionary<ManagedComponent, ManagedProcessRecord>>(File.ReadAllText(path)) ?? []
+                : [];
+        }
+        catch { _records = []; }
+    }
+
+    public bool TryGet(ManagedComponent component, out ManagedProcessRecord record)
+    {
+        lock (_sync) return _records.TryGetValue(component, out record!);
+    }
+
+    public void Record(ManagedComponent component, Process process)
+    {
+        try
+        {
+            var executable = process.MainModule?.FileName ?? process.StartInfo.FileName;
+            lock (_sync)
+            {
+                _records[component] = new(process.Id, process.StartTime.ToUniversalTime(), Path.GetFullPath(executable));
+                Save();
+            }
+        }
+        catch { }
+    }
+
+    public void Remove(ManagedComponent component, int? expectedProcessId = null)
+    {
+        try
+        {
+            lock (_sync)
+            {
+                if (!_records.TryGetValue(component, out var existing) || expectedProcessId is not null && existing.ProcessId != expectedProcessId) return;
+                _records.Remove(component);
+                Save();
+            }
+        }
+        catch { }
+    }
+
+    private void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        var temporary = _path + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(_records, new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temporary, _path, true);
     }
 }
 

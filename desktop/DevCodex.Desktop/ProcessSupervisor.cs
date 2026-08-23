@@ -12,6 +12,9 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     private readonly CancellationTokenSource _shutdown = new();
     private readonly PeriodicTimer _healthTimer = new(TimeSpan.FromSeconds(10));
     private readonly LifecycleScheduler _scheduler = new();
+    private readonly Dictionary<ManagedComponent, ComponentRecoveryTracker> _recovery;
+    private readonly HashSet<ManagedComponent> _desiredRunning = Enum.GetValues<ManagedComponent>().ToHashSet();
+    private readonly object _desiredSync = new();
     private readonly bool _lifecycleEnabled;
     private string? _lastError;
     private string _currentOperation = "Idle";
@@ -24,6 +27,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
         _frpc = frpc;
         _controller = logs["controller"];
         _lifecycleEnabled = lifecycleEnabled;
+        _recovery = Enum.GetValues<ManagedComponent>().ToDictionary(component => component, _ => new ComponentRecoveryTracker());
         foreach (var component in Components) component.Status.PropertyChanged += ComponentChanged;
         _scheduler.BusyChanged += (_, _) => UiThread.Post(() =>
         {
@@ -36,7 +40,8 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     public static ProcessSupervisor Create(DesktopSettings settings, BackendConfigService config, LogManager logs, bool lifecycleEnabled = true)
     {
         var runtime = new RuntimeSecrets(config.Secrets);
-        return new(new(settings, runtime, logs), new(settings, config, runtime, logs), new(settings, config, logs), new(settings, config, logs), logs, lifecycleEnabled);
+        var registry = new ManagedProcessRegistry(Path.Combine(AppDiscovery.FindDesktopDataDirectory(), "managed-processes.json"));
+        return new(new(settings, runtime, logs, registry), new(settings, config, runtime, logs, registry), new(settings, config, logs, registry), new(settings, config, logs, registry), logs, lifecycleEnabled);
     }
 
     private ProcessComponentAdapter[] Components => [_dev, _tunnel, _mobile, _frpc];
@@ -94,6 +99,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 
     private async Task<LifecycleResult> StartAllCoreAsync(CancellationToken token)
     {
+        SetDesiredRunning(Enum.GetValues<ManagedComponent>());
         var errors = new List<string>();
         if (!await StartChainAsync(_dev, _tunnel, token).ConfigureAwait(false)) errors.Add("ChatGPT access path did not start.");
         if (!await StartChainAsync(_mobile, _frpc, token).ConfigureAwait(false)) errors.Add("Remote Codex path did not start.");
@@ -104,6 +110,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 
     private async Task<LifecycleResult> StopAllCoreAsync(CancellationToken token)
     {
+        SetDesiredRunning([]);
         var failures = new List<string>();
         foreach (var component in new ProcessComponentAdapter[] { _tunnel, _dev, _frpc, _mobile })
         {
@@ -125,14 +132,18 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
             : LifecycleResult.Failure(LifecycleOperation.RestartAll, null, started.Message);
     }
 
-    private async Task<LifecycleResult> RestartComponentCoreAsync(ManagedComponent component, CancellationToken token) => component switch
+    private async Task<LifecycleResult> RestartComponentCoreAsync(ManagedComponent component, CancellationToken token)
     {
-        ManagedComponent.DevCodex => await RestartChainAsync(component, _tunnel, _dev, _tunnel, token).ConfigureAwait(false),
-        ManagedComponent.Mobile => await RestartChainAsync(component, _frpc, _mobile, _frpc, token).ConfigureAwait(false),
-        ManagedComponent.Tunnel => await RestartSingleAsync(component, _tunnel, token).ConfigureAwait(false),
-        ManagedComponent.Frpc => await RestartSingleAsync(component, _frpc, token).ConfigureAwait(false),
-        _ => LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, "Unknown component."),
-    };
+        SetComponentDesiredRunning(component);
+        return component switch
+        {
+            ManagedComponent.DevCodex => await RestartPrimaryAsync(component, _tunnel, _dev, token).ConfigureAwait(false),
+            ManagedComponent.Mobile => await RestartPrimaryAsync(component, _frpc, _mobile, token).ConfigureAwait(false),
+            ManagedComponent.Tunnel => await RestartSingleAsync(component, _tunnel, token).ConfigureAwait(false),
+            ManagedComponent.Frpc => await RestartSingleAsync(component, _frpc, token).ConfigureAwait(false),
+            _ => LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, "Unknown component."),
+        };
+    }
 
     private static async Task<bool> StartChainAsync(ProcessComponentAdapter first, ProcessComponentAdapter second, CancellationToken token)
     {
@@ -152,15 +163,27 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
             : LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, started.Message);
     }
 
-    private static async Task<LifecycleResult> RestartChainAsync(ManagedComponent component, ProcessComponentAdapter dependent, ProcessComponentAdapter primary, ProcessComponentAdapter restartDependent, CancellationToken token)
+    private static async Task<LifecycleResult> RestartPrimaryAsync(ManagedComponent component, ProcessComponentAdapter dependent, ProcessComponentAdapter primary, CancellationToken token)
     {
-        var dependentStopped = await dependent.StopAsync(token).ConfigureAwait(false);
-        if (!dependentStopped.Succeeded) return LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, dependentStopped.Message);
+        var restartDependent = dependent.HasManagedProcess;
+        if (restartDependent)
+        {
+            var dependentStopped = await dependent.StopAsync(token).ConfigureAwait(false);
+            if (!dependentStopped.Succeeded) return LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, dependentStopped.Message);
+        }
+
         var primaryStopped = await primary.StopAsync(token).ConfigureAwait(false);
         if (!primaryStopped.Succeeded) return LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, primaryStopped.Message);
         var primaryStarted = await primary.StartAsync(token).ConfigureAwait(false);
         if (!primaryStarted.Succeeded) return LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, primaryStarted.Message);
-        var dependentStarted = await restartDependent.StartAsync(token).ConfigureAwait(false);
+
+        await dependent.CheckHealthAsync(token).ConfigureAwait(false);
+        if (!restartDependent && dependent.IsExternalProcess && dependent.IsHealthy)
+            return LifecycleResult.Success(LifecycleOperation.RestartComponent, component, $"{component} restarted; the healthy external dependent was preserved.");
+        if (!restartDependent && dependent.IsExternalProcess)
+            return LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, $"{component} restarted, but its external dependent is unhealthy and was not terminated.");
+
+        var dependentStarted = await dependent.StartAsync(token).ConfigureAwait(false);
         return dependentStarted.Succeeded
             ? LifecycleResult.Success(LifecycleOperation.RestartComponent, component, $"{component} and its dependent access path restarted.")
             : LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, dependentStarted.Message);
@@ -174,10 +197,62 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
             {
                 if (_scheduler.IsBusy) continue;
                 await Task.WhenAll(Components.Select(x => x.CheckHealthAsync(_shutdown.Token))).ConfigureAwait(false);
+                await RecoverIfNeededAsync(_dev, ManagedComponent.DevCodex, _shutdown.Token).ConfigureAwait(false);
+                if (_dev.IsHealthy) await RecoverIfNeededAsync(_tunnel, ManagedComponent.Tunnel, _shutdown.Token).ConfigureAwait(false);
+                await RecoverIfNeededAsync(_mobile, ManagedComponent.Mobile, _shutdown.Token).ConfigureAwait(false);
+                if (_mobile.IsHealthy) await RecoverIfNeededAsync(_frpc, ManagedComponent.Frpc, _shutdown.Token).ConfigureAwait(false);
                 Refresh();
             }
         }
         catch (OperationCanceledException) { }
+    }
+
+    private async Task RecoverIfNeededAsync(ProcessComponentAdapter adapter, ManagedComponent component, CancellationToken token)
+    {
+        if (!IsDesiredRunning(component)) return;
+        var decision = _recovery[component].Observe(adapter.IsHealthy, DateTimeOffset.UtcNow);
+        if (!decision.ShouldRecover) return;
+        if (adapter.IsExternalProcess)
+        {
+            _controller.Write($"Auto recovery {component} attempt {decision.Attempt} skipped: external process ownership is not verified");
+            return;
+        }
+
+        _controller.Write($"Auto recovery {component} attempt {decision.Attempt} started");
+        var result = component switch
+        {
+            ManagedComponent.DevCodex => await RestartPrimaryAsync(component, _tunnel, _dev, token).ConfigureAwait(false),
+            ManagedComponent.Mobile => await RestartPrimaryAsync(component, _frpc, _mobile, token).ConfigureAwait(false),
+            ManagedComponent.Tunnel => await RestartSingleAsync(component, _tunnel, token).ConfigureAwait(false),
+            ManagedComponent.Frpc => await RestartSingleAsync(component, _frpc, token).ConfigureAwait(false),
+            _ => LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, "Unknown component."),
+        };
+        _controller.Write($"Auto recovery {component} attempt {decision.Attempt} {(result.Succeeded ? "completed" : "failed")}: {result.Message}");
+        if (result.Succeeded) _recovery[component].Reset();
+    }
+
+    private bool IsDesiredRunning(ManagedComponent component)
+    {
+        lock (_desiredSync) return _desiredRunning.Contains(component);
+    }
+
+    private void SetDesiredRunning(IEnumerable<ManagedComponent> components)
+    {
+        lock (_desiredSync)
+        {
+            _desiredRunning.Clear();
+            foreach (var component in components) _desiredRunning.Add(component);
+        }
+    }
+
+    private void SetComponentDesiredRunning(ManagedComponent component)
+    {
+        lock (_desiredSync)
+        {
+            _desiredRunning.Add(component);
+            if (component == ManagedComponent.DevCodex) _desiredRunning.Add(ManagedComponent.Tunnel);
+            if (component == ManagedComponent.Mobile) _desiredRunning.Add(ManagedComponent.Frpc);
+        }
     }
 
     private void Observe(Task<LifecycleResult> task)
