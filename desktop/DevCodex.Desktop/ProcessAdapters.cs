@@ -4,6 +4,12 @@ using System.Security.Cryptography;
 
 namespace DevCodex.Desktop;
 
+public sealed record ComponentOperationResult(bool Succeeded, string Message, bool IsExternal = false)
+{
+    public static ComponentOperationResult Success(string message, bool isExternal = false) => new(true, message, isExternal);
+    public static ComponentOperationResult Failure(string message) => new(false, message);
+}
+
 public sealed class RuntimeSecrets
 {
     public string TunnelAuthToken { get; }
@@ -27,116 +33,172 @@ public abstract class ProcessComponentAdapter
     protected readonly RollingLog Log;
     protected readonly RollingLog Controller;
     public ComponentStatus Status { get; }
+    public bool HasManagedProcess => Process is { HasExited: false };
 
     protected ProcessComponentAdapter(ComponentStatus status, RollingLog log, RollingLog controller)
     {
-        Status = status; Log = log; Controller = controller;
+        Status = status;
+        Log = log;
+        Controller = controller;
     }
+
     protected abstract ProcessStartInfo CreateStartInfo();
     protected abstract Task<bool> ProbeAsync(CancellationToken cancellationToken);
-    protected virtual int ReadinessSeconds => 25;
-    protected virtual int? ExistingPid() => null;
+    // DevCodex can take slightly longer than 25 seconds on a cold Node.js start.
+    protected virtual int ReadinessSeconds => 35;
 
-    public async Task StartAsync(CancellationToken cancellationToken = default)
+    public async Task<ComponentOperationResult> StartAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (Process is { HasExited: false }) return;
-            if (await ProbeAsync(cancellationToken))
+            if (Process is { HasExited: false })
             {
-                AttachExisting(); SetProcess(ComponentProcessState.Running); SetService(true); return;
+                var healthy = await ProbeAsync(cancellationToken).ConfigureAwait(false);
+                Publish(ComponentProcessState.Running, healthy, healthy ? null : $"{Status.Name} is still starting or unhealthy.");
+                return healthy
+                    ? ComponentOperationResult.Success($"{Status.Name} is already running.")
+                    : ComponentOperationResult.Failure($"{Status.Name} is already running but is unhealthy.");
             }
 
-            SetProcess(ComponentProcessState.Starting); SetService(null);
-            Process = new Process { StartInfo = CreateStartInfo(), EnableRaisingEvents = true };
-            Process.OutputDataReceived += (_, e) => { if (e.Data is not null) Log.Write(e.Data); };
-            Process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log.Write("stderr " + e.Data); };
-            Process.Exited += (_, _) => System.Windows.Application.Current.Dispatcher.Invoke(() =>
+            if (await ProbeAsync(cancellationToken).ConfigureAwait(false))
             {
-                SetProcess(ComponentProcessState.Exited); SetService(false);
-                Status.Error = $"{Status.Name} exited with code {SafeExitCode()}.";
-                Controller.Write($"{Status.Name}: Running -> Exited ({SafeExitCode()})");
-            });
-            if (!Process.Start()) throw new InvalidOperationException($"Unable to start {Status.Name}.");
-            Process.BeginOutputReadLine(); Process.BeginErrorReadLine();
-            Controller.Write($"{Status.Name}: Stopped -> Starting (PID {Process.Id})");
+                const string externalMessage = "A healthy external process was detected and will not be adopted or terminated.";
+                Publish(ComponentProcessState.External, true, externalMessage);
+                Controller.Write($"{Status.Name}: external process detected; start skipped");
+                return ComponentOperationResult.Success(externalMessage, isExternal: true);
+            }
+
+            Publish(ComponentProcessState.Starting, null, null);
+            var started = new Process { StartInfo = CreateStartInfo(), EnableRaisingEvents = true };
+            started.OutputDataReceived += (_, e) => { if (e.Data is not null) Log.Write(e.Data); };
+            started.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log.Write("stderr " + e.Data); };
+            started.Exited += (_, _) => HandleExit(started);
+            Process = started;
+
+            if (!started.Start()) throw new InvalidOperationException($"Unable to start {Status.Name}.");
+            started.BeginOutputReadLine();
+            started.BeginErrorReadLine();
+            Controller.Write($"{Status.Name}: Stopped -> Starting (PID {started.Id})");
 
             var deadline = DateTime.UtcNow.AddSeconds(ReadinessSeconds);
-            while (DateTime.UtcNow < deadline && !Process.HasExited)
+            while (DateTime.UtcNow < deadline && !started.HasExited)
             {
-                if (await ProbeAsync(cancellationToken))
+                if (await ProbeAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    SetProcess(ComponentProcessState.Running); SetService(true); Status.Error = null;
-                    Controller.Write($"{Status.Name}: Starting -> Running, service ready"); return;
+                    Publish(ComponentProcessState.Running, true, null);
+                    Controller.Write($"{Status.Name}: Starting -> Running, service ready");
+                    return ComponentOperationResult.Success($"{Status.Name} is ready.");
                 }
-                await Task.Delay(750, cancellationToken);
+                await Task.Delay(750, cancellationToken).ConfigureAwait(false);
             }
-            SetProcess(Process.HasExited ? ComponentProcessState.Exited : ComponentProcessState.Running); SetService(false);
-            Status.Error = $"{Status.Name} did not become ready within {ReadinessSeconds} seconds."; Controller.Write(Status.Error);
+
+            var message = $"{Status.Name} did not become ready within {ReadinessSeconds} seconds.";
+            Publish(started.HasExited ? ComponentProcessState.Exited : ComponentProcessState.Running, false, message);
+            Controller.Write(message);
+            return ComponentOperationResult.Failure(message);
         }
         catch (Exception ex)
         {
-            SetProcess(ComponentProcessState.Exited); SetService(false); Status.Error = ex.Message; Controller.Write($"{Status.Name}: start failed: {ex.Message}");
+            var message = $"{Status.Name} failed to start: {ex.Message}";
+            Publish(ComponentProcessState.Exited, false, message);
+            Controller.Write(message);
+            return ComponentOperationResult.Failure(message);
         }
         finally { _gate.Release(); }
     }
 
-    public async Task StopAsync(CancellationToken cancellationToken = default)
+    public async Task<ComponentOperationResult> StopAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            AttachExisting();
-            if (Process is { HasExited: false })
+            if (Process is not { HasExited: false } process)
             {
-                Controller.Write($"{Status.Name}: stopping PID {Process.Id}");
-                Process.Kill(true);
-                await Task.WhenAny(Process.WaitForExitAsync(cancellationToken), Task.Delay(TimeSpan.FromSeconds(8), cancellationToken));
+                if (await ProbeAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    const string message = "A healthy external process was detected and will not be terminated.";
+                    Publish(ComponentProcessState.External, true, message);
+                    Controller.Write($"{Status.Name}: stop refused for external process");
+                    return ComponentOperationResult.Failure(message);
+                }
+
+                Publish(ComponentProcessState.Stopped, null, null);
+                return ComponentOperationResult.Success($"{Status.Name} is already stopped.");
             }
-            Process?.Dispose(); Process = null; SetProcess(ComponentProcessState.Stopped); SetService(null); Status.Error = null;
+
+            Controller.Write($"{Status.Name}: stopping managed PID {process.Id}");
+            process.Kill(entireProcessTree: true);
+            var waitForExit = process.WaitForExitAsync(cancellationToken);
+            var completed = await Task.WhenAny(waitForExit, Task.Delay(TimeSpan.FromSeconds(8), cancellationToken)).ConfigureAwait(false);
+            if (completed != waitForExit)
+            {
+                var message = $"{Status.Name} did not exit within 8 seconds.";
+                Publish(ComponentProcessState.Running, false, message);
+                Controller.Write(message);
+                return ComponentOperationResult.Failure(message);
+            }
+
+            process.Dispose();
+            if (ReferenceEquals(Process, process)) Process = null;
+            Publish(ComponentProcessState.Stopped, null, null);
+            Controller.Write($"{Status.Name}: stopped");
+            return ComponentOperationResult.Success($"{Status.Name} stopped.");
         }
-        catch (Exception ex) { Status.Error = ex.Message; Controller.Write($"{Status.Name}: stop failed: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            var message = $"{Status.Name} failed to stop: {ex.Message}";
+            Publish(ComponentProcessState.Running, false, message);
+            Controller.Write(message);
+            return ComponentOperationResult.Failure(message);
+        }
         finally { _gate.Release(); }
     }
 
     public async Task CheckHealthAsync(CancellationToken cancellationToken = default)
     {
-        if (Status.ProcessState == ComponentProcessState.Stopped) return;
-        var old = Status.ServiceState; SetService(await ProbeAsync(cancellationToken));
-        if (old != Status.ServiceState) Controller.Write($"{Status.Name}: {old} -> {Status.ServiceState}");
+        var healthy = await ProbeAsync(cancellationToken).ConfigureAwait(false);
+        if (Process is { HasExited: false }) Publish(ComponentProcessState.Running, healthy, healthy ? null : Status.Error);
+        else if (healthy) Publish(ComponentProcessState.External, true, "A healthy external process was detected and will not be adopted or terminated.");
+        else Publish(ComponentProcessState.Stopped, null, null);
     }
 
-    public async Task ObserveAsync(CancellationToken cancellationToken = default)
+    public async Task ObserveAsync(CancellationToken cancellationToken = default) => await CheckHealthAsync(cancellationToken).ConfigureAwait(false);
+
+    private void HandleExit(Process exitedProcess)
     {
-        var healthy = await ProbeAsync(cancellationToken);
-        if (healthy) { AttachExisting(); SetProcess(ComponentProcessState.Running); SetService(true); }
-        else { SetProcess(ComponentProcessState.Stopped); SetService(null); }
+        if (!ReferenceEquals(Process, exitedProcess)) return;
+        var exitCode = SafeExitCode(exitedProcess);
+        var message = $"{Status.Name} exited with code {exitCode}.";
+        Publish(ComponentProcessState.Exited, false, message);
+        Controller.Write($"{Status.Name}: Running -> Exited ({exitCode})");
     }
 
-    private void AttachExisting()
+    private void Publish(ComponentProcessState processState, bool? healthy, string? error)
     {
-        if (Process is { HasExited: false }) return;
-        var pid = ExistingPid(); if (pid is null) return;
-        try { Process = System.Diagnostics.Process.GetProcessById(pid.Value); Process.EnableRaisingEvents = true; }
-        catch { Process = null; }
+        UiThread.Post(() =>
+        {
+            Status.ProcessState = processState;
+            Status.ServiceState = healthy switch
+            {
+                true when Status.ConnectionStyle => ComponentServiceState.Connected,
+                true => ComponentServiceState.Healthy,
+                false when Status.ConnectionStyle => ComponentServiceState.Disconnected,
+                false => ComponentServiceState.Unhealthy,
+                _ => ComponentServiceState.Unknown,
+            };
+            Status.Error = error;
+        });
     }
-    private int SafeExitCode() { try { return Process?.ExitCode ?? -1; } catch { return -1; } }
-    private void SetProcess(ComponentProcessState state) => System.Windows.Application.Current.Dispatcher.Invoke(() => Status.ProcessState = state);
-    private void SetService(bool? healthy) => System.Windows.Application.Current.Dispatcher.Invoke(() => Status.ServiceState = healthy switch
-    {
-        true when Status.ConnectionStyle => ComponentServiceState.Connected,
-        true => ComponentServiceState.Healthy,
-        false when Status.ConnectionStyle => ComponentServiceState.Disconnected,
-        false => ComponentServiceState.Unhealthy,
-        null => ComponentServiceState.Unknown,
-    });
+
+    private static int SafeExitCode(Process process) { try { return process.ExitCode; } catch { return -1; } }
 }
 
 public sealed class DevCodexAdapter : ProcessComponentAdapter
 {
-    private readonly DesktopSettings _settings; private readonly RuntimeSecrets _runtime;
-    public DevCodexAdapter(DesktopSettings settings, RuntimeSecrets runtime, LogManager logs) : base(new("DevCodex", "D"), logs["devcodex"], logs["controller"]) { _settings = settings; _runtime = runtime; }
+    private readonly DesktopSettings _settings;
+    private readonly RuntimeSecrets _runtime;
+    public DevCodexAdapter(DesktopSettings settings, RuntimeSecrets runtime, LogManager logs) : base(new(ManagedComponent.DevCodex, "DevCodex", "D"), logs["devcodex"], logs["controller"]) { _settings = settings; _runtime = runtime; }
     protected override ProcessStartInfo CreateStartInfo()
     {
         var info = BaseInfo(_settings.NodeExecutable, _settings.DevCodexRoot);
@@ -151,14 +213,15 @@ public sealed class DevCodexAdapter : ProcessComponentAdapter
         return info;
     }
     protected override Task<bool> ProbeAsync(CancellationToken token) => Health.HttpAsync("http://127.0.0.1:7676/healthz", token);
-    protected override int? ExistingPid() => ProcessDiscovery.ListeningPid(7676);
     internal static ProcessStartInfo BaseInfo(string file, string working) => new(file) { WorkingDirectory = working, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
 }
 
 public sealed class TunnelAdapter : ProcessComponentAdapter
 {
-    private readonly DesktopSettings _settings; private readonly BackendConfigService _config; private readonly RuntimeSecrets _runtime;
-    public TunnelAdapter(DesktopSettings settings, BackendConfigService config, RuntimeSecrets runtime, LogManager logs) : base(new("Secure MCP Tunnel", "↗", true), logs["tunnel"], logs["controller"]) { _settings = settings; _config = config; _runtime = runtime; }
+    private readonly DesktopSettings _settings;
+    private readonly BackendConfigService _config;
+    private readonly RuntimeSecrets _runtime;
+    public TunnelAdapter(DesktopSettings settings, BackendConfigService config, RuntimeSecrets runtime, LogManager logs) : base(new(ManagedComponent.Tunnel, "Secure MCP Tunnel", "↗", true), logs["tunnel"], logs["controller"]) { _settings = settings; _config = config; _runtime = runtime; }
     protected override ProcessStartInfo CreateStartInfo()
     {
         var apiKey = _config.GetTunnelApiKey() ?? throw new InvalidOperationException("Tunnel Runtime API Key is not configured.");
@@ -169,13 +232,13 @@ public sealed class TunnelAdapter : ProcessComponentAdapter
         return info;
     }
     protected override Task<bool> ProbeAsync(CancellationToken token) => Health.HttpAsync("http://127.0.0.1:8080/readyz", token);
-    protected override int? ExistingPid() => ProcessDiscovery.ByName("tunnel-client");
 }
 
 public sealed class MobileAdapter : ProcessComponentAdapter
 {
-    private readonly DesktopSettings _settings; private readonly BackendConfigService _config;
-    public MobileAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs) : base(new("Codex Mobile", "M"), logs["mobile"], logs["controller"]) { _settings = settings; _config = config; }
+    private readonly DesktopSettings _settings;
+    private readonly BackendConfigService _config;
+    public MobileAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs) : base(new(ManagedComponent.Mobile, "Codex Mobile", "M"), logs["mobile"], logs["controller"]) { _settings = settings; _config = config; }
     protected override ProcessStartInfo CreateStartInfo()
     {
         var password = _config.GetMobilePassword() ?? throw new InvalidOperationException("Codex Mobile password is not configured.");
@@ -186,13 +249,13 @@ public sealed class MobileAdapter : ProcessComponentAdapter
         return info;
     }
     protected override Task<bool> ProbeAsync(CancellationToken token) => Health.HttpAsync("http://127.0.0.1:5900/healthz", token);
-    protected override int? ExistingPid() => ProcessDiscovery.ListeningPid(5900);
 }
 
 public sealed class FrpcAdapter : ProcessComponentAdapter
 {
-    private readonly DesktopSettings _settings; private readonly BackendConfigService _config;
-    public FrpcAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs) : base(new("FRPC", "F", true), logs["frpc"], logs["controller"]) { _settings = settings; _config = config; }
+    private readonly DesktopSettings _settings;
+    private readonly BackendConfigService _config;
+    public FrpcAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs) : base(new(ManagedComponent.Frpc, "FRPC", "F", true), logs["frpc"], logs["controller"]) { _settings = settings; _config = config; }
     protected override ProcessStartInfo CreateStartInfo()
     {
         var info = DevCodexAdapter.BaseInfo(_settings.FrpcExecutable, Path.GetDirectoryName(_settings.FrpcExecutable)!);
@@ -200,10 +263,9 @@ public sealed class FrpcAdapter : ProcessComponentAdapter
     }
     protected override Task<bool> ProbeAsync(CancellationToken token)
     {
-        var pid = Process is { HasExited: false } ? Process.Id : ExistingPid();
+        var pid = Process is { HasExited: false } ? Process.Id : ProcessDiscovery.ByName("frpc");
         return Task.FromResult(pid is not null && ProcessDiscovery.HasEstablishedConnection(pid.Value));
     }
-    protected override int? ExistingPid() => ProcessDiscovery.ByName("frpc");
 }
 
 internal static class Health
@@ -211,7 +273,8 @@ internal static class Health
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(3) };
     public static async Task<bool> HttpAsync(string url, CancellationToken token)
     {
-        try { using var response = await Client.GetAsync(url, token); return response.IsSuccessStatusCode; } catch { return false; }
+        try { using var response = await Client.GetAsync(url, token).ConfigureAwait(false); return response.IsSuccessStatusCode; }
+        catch { return false; }
     }
 }
 
@@ -219,41 +282,31 @@ internal static class ProcessDiscovery
 {
     public static int? ByName(string name)
     {
-        foreach (var process in System.Diagnostics.Process.GetProcessesByName(name))
+        foreach (var process in Process.GetProcessesByName(name))
         {
             try
             {
                 if (!process.HasExited) return process.Id;
             }
-            catch (System.ComponentModel.Win32Exception)
-            {
-                // Elevated legacy processes can deny access to HasExited, but their PID is
-                // still usable for read-only netstat-based health detection.
-                return process.Id;
-            }
+            catch (System.ComponentModel.Win32Exception) { return process.Id; }
         }
         return null;
     }
-    public static int? ListeningPid(int port)
-    {
-        foreach (var line in RunNetstat())
-        {
-            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 5 && parts[1].EndsWith(":" + port, StringComparison.Ordinal) && parts[3].Equals("LISTENING", StringComparison.OrdinalIgnoreCase) && int.TryParse(parts[4], out var pid)) return pid;
-        }
-        return null;
-    }
+
     public static bool HasEstablishedConnection(int pid) => RunNetstat().Any(line =>
     {
         var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return parts.Length >= 5 && parts[3].Equals("ESTABLISHED", StringComparison.OrdinalIgnoreCase) && parts[4] == pid.ToString();
     });
+
     private static string[] RunNetstat()
     {
         try
         {
-            var p = System.Diagnostics.Process.Start(new ProcessStartInfo("netstat.exe", "-ano -p tcp") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true });
-            var text = p!.StandardOutput.ReadToEnd(); p.WaitForExit(3000); return text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+            using var process = Process.Start(new ProcessStartInfo("netstat.exe", "-ano -p tcp") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true });
+            var text = process!.StandardOutput.ReadToEnd();
+            process.WaitForExit(3000);
+            return text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         }
         catch { return []; }
     }

@@ -7,26 +7,83 @@ namespace DevCodex.Desktop;
 
 public sealed class TrayIconService : IDisposable
 {
-    private readonly Forms.NotifyIcon _icon; private readonly MainWindow _window; private readonly ProcessSupervisor _supervisor; private readonly Func<Task> _exit;
+    private readonly Forms.NotifyIcon _icon;
+    private readonly MainWindow _window;
+    private readonly ProcessSupervisor _supervisor;
+    private readonly Func<Task> _exit;
+    private readonly List<Forms.ToolStripItem> _lifecycleItems = [];
     private Drawing.Icon? _renderedIcon;
+
     public TrayIconService(MainWindow window, ProcessSupervisor supervisor, LogManager logs, Func<Task> exit)
     {
-        _window = window; _supervisor = supervisor; _exit = exit;
+        _window = window;
+        _supervisor = supervisor;
+        _exit = exit;
         _icon = new Forms.NotifyIcon { Text = "DevCodex Desktop", Visible = true, ContextMenuStrip = BuildMenu(logs) };
-        _icon.DoubleClick += (_, _) => _window.Dispatcher.Invoke(_window.ShowAndActivate);
-        _supervisor.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ProcessSupervisor.OverallState)) UpdateIcon(); }; UpdateIcon();
+        _icon.DoubleClick += (_, _) => _window.ShowAndActivate();
+        _supervisor.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ProcessSupervisor.OverallState) or nameof(ProcessSupervisor.LifecycleEnabled))
+            {
+                UpdateIcon();
+                UpdateLifecycleItems();
+            }
+        };
+        UpdateIcon();
     }
+
     private Forms.ContextMenuStrip BuildMenu(LogManager logs)
     {
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Open", null, (_, _) => _window.Dispatcher.Invoke(_window.ShowAndActivate)); menu.Items.Add(new Forms.ToolStripSeparator());
-        var start = menu.Items.Add("Start All", null, async (_, _) => await _supervisor.StartAllAsync());
-        var stop = menu.Items.Add("Stop All", null, async (_, _) => await _supervisor.StopAllAsync());
-        var restart = menu.Items.Add("Restart All", null, async (_, _) => await _supervisor.RestartAllAsync());
-        start.Enabled = stop.Enabled = restart.Enabled = _supervisor.LifecycleEnabled;
-        menu.Items.Add("Open Logs", null, (_, _) => _window.Dispatcher.Invoke(() => new LogsWindow(logs).Show())); menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Exit", null, async (_, _) => { _window.AllowClose(); await _exit(); }); return menu;
+        menu.Opening += (_, _) => UpdateLifecycleItems();
+        menu.Items.Add("Open", null, (_, _) => _window.ShowAndActivate());
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        AddLifecycleItem(menu.Items, "Start All", _supervisor.SubmitStartAll);
+        AddLifecycleItem(menu.Items, "Stop All", _supervisor.SubmitStopAll);
+        AddLifecycleItem(menu.Items, "Restart All", _supervisor.SubmitRestartAll);
+
+        var restartComponent = new Forms.ToolStripMenuItem("Restart component");
+        AddLifecycleItem(restartComponent.DropDownItems, "DevCodex", () => _supervisor.SubmitRestart(ManagedComponent.DevCodex));
+        AddLifecycleItem(restartComponent.DropDownItems, "Secure MCP Tunnel", () => _supervisor.SubmitRestart(ManagedComponent.Tunnel));
+        AddLifecycleItem(restartComponent.DropDownItems, "Codex Mobile", () => _supervisor.SubmitRestart(ManagedComponent.Mobile));
+        AddLifecycleItem(restartComponent.DropDownItems, "FRPC", () => _supervisor.SubmitRestart(ManagedComponent.Frpc));
+        menu.Items.Add(restartComponent);
+        _lifecycleItems.Add(restartComponent);
+
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Open Logs", null, (_, _) => new LogsWindow(logs) { Owner = _window }.Show());
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Exit", null, (_, _) =>
+        {
+            menu.Close();
+            _window.AllowClose();
+            _ = ExitAsync();
+        });
+        return menu;
     }
+
+    private void AddLifecycleItem(Forms.ToolStripItemCollection items, string label, Action action)
+    {
+        var item = items.Add(label, null, (_, _) =>
+        {
+            _icon.ContextMenuStrip?.Close();
+            action();
+        });
+        _lifecycleItems.Add(item);
+    }
+
+    private async Task ExitAsync()
+    {
+        try { await _exit().ConfigureAwait(false); }
+        catch { }
+    }
+
+    private void UpdateLifecycleItems()
+    {
+        var enabled = _supervisor.LifecycleEnabled;
+        foreach (var item in _lifecycleItems) item.Enabled = enabled;
+    }
+
     private void UpdateIcon()
     {
         var status = _supervisor.OverallState switch
@@ -80,6 +137,5 @@ public sealed class TrayIconService : IDisposable
         }).ToArray();
 
     [DllImport("user32.dll", SetLastError = true)] private static extern bool DestroyIcon(IntPtr handle);
-
     public void Dispose() { _icon.Visible = false; _icon.Dispose(); _renderedIcon?.Dispose(); }
 }

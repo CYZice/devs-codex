@@ -14,9 +14,10 @@ public partial class MainWindow : Window
     public void ShowAndActivate() { Show(); WindowState = WindowState.Normal; Activate(); }
     protected override void OnClosing(CancelEventArgs e) { if (!_allowClose) { e.Cancel = true; Hide(); } base.OnClosing(e); }
     public void AllowClose() => _allowClose = true;
-    private async void StartAll_Click(object sender, RoutedEventArgs e) => await _supervisor.StartAllAsync();
-    private async void StopAll_Click(object sender, RoutedEventArgs e) => await _supervisor.StopAllAsync();
-    private async void RestartAll_Click(object sender, RoutedEventArgs e) => await _supervisor.RestartAllAsync();
+    private void StartAll_Click(object sender, RoutedEventArgs e) => _supervisor.SubmitStartAll();
+    private void StopAll_Click(object sender, RoutedEventArgs e) => _supervisor.SubmitStopAll();
+    private void RestartAll_Click(object sender, RoutedEventArgs e) => _supervisor.SubmitRestartAll();
+    private void ComponentRestart_Click(object? sender, ComponentStatus component) => _supervisor.SubmitRestart(component.Component);
     private void Logs_Click(object sender, RoutedEventArgs e) => new LogsWindow(_logs) { Owner = this }.Show();
     private void Settings_Click(object sender, RoutedEventArgs e) => new SettingsWindow(_settingsStore, _backendConfig) { Owner = this }.ShowDialog();
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;

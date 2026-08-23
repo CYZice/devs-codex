@@ -77,13 +77,13 @@
                     <Border Height="250" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
                         <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                             <StackPanel><TextBlock Text="ChatGPT access" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" /><TextBlock Text="Secure MCP path into local workspaces" FontSize="11.5" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,16" /></StackPanel>
-                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding DevCodex}" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Tunnel}" /></StackPanel>
+                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding DevCodex}" RestartRequested="ComponentRestart_Click" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Tunnel}" RestartRequested="ComponentRestart_Click" /></StackPanel>
                         </Grid>
                     </Border>
                     <Border Grid.Column="2" Height="250" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
                         <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                             <StackPanel><TextBlock Text="Remote Codex" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" /><TextBlock Text="Mobile app path through the FRP relay" FontSize="11.5" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,16" /></StackPanel>
-                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding Mobile}" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Frpc}" /></StackPanel>
+                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding Mobile}" RestartRequested="ComponentRestart_Click" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Frpc}" RestartRequested="ComponentRestart_Click" /></StackPanel>
                         </Grid>
                     </Border>
                 </Grid>
