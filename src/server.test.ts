@@ -206,6 +206,26 @@ test("workspace file bridge exposes binary resources and inline images without l
   assert.equal(contents?.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
   assert.equal(Buffer.from(contents?.blob ?? "", "base64").equals(deckBytes), true);
 
+  const autoReadDeck = await context.client.callTool({
+    name: "read",
+    arguments: { workspaceId, path: "deck.pptx" },
+  });
+  const autoReadDeckContent = autoReadDeck.content as Array<Record<string, unknown>>;
+  const autoReadResource = autoReadDeckContent.find((item) => item.type === "resource_link");
+  assert.ok(autoReadResource);
+  assert.equal(autoReadResource.name, "deck.pptx");
+  assert.equal(autoReadResource.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+
+  const autoReadImage = await context.client.callTool({
+    name: "read",
+    arguments: { workspaceId, path: "pixel.png" },
+  });
+  const autoReadImageContent = autoReadImage.content as Array<Record<string, unknown>>;
+  const autoReadImageBlock = autoReadImageContent.find((item) => item.type === "image");
+  assert.ok(autoReadImageBlock);
+  assert.equal(autoReadImageBlock.mimeType, "image/png");
+  assert.equal(Buffer.from(autoReadImageBlock.data as string, "base64").equals(pngBytes), true);
+
   const image = await context.client.callTool({
     name: "get_image",
     arguments: { workspaceId, path: "pixel.png" },

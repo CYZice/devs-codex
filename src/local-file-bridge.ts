@@ -49,8 +49,34 @@ const MIME_TYPES = new Map<string, string>([
   [".zip", "application/zip"],
 ]);
 
+const INLINE_IMAGE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+const COMPLEX_BINARY_MIME_TYPES = new Set([
+  "application/msword",
+  "application/pdf",
+  "application/vnd.ms-excel",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/zip",
+]);
+
 export function mimeTypeForPath(path: string): string {
   return MIME_TYPES.get(extname(path).toLowerCase()) ?? "application/octet-stream";
+}
+
+export function isInlineImageMimeType(mimeType: string): boolean {
+  return INLINE_IMAGE_MIME_TYPES.has(mimeType);
+}
+
+export function isComplexBinaryMimeType(mimeType: string): boolean {
+  return COMPLEX_BINARY_MIME_TYPES.has(mimeType);
 }
 
 export function localFileResourceUri(workspaceId: string, path: string): string {

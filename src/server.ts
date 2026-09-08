@@ -73,8 +73,11 @@ import {
 } from "./local-agent-availability.js";
 import {
   describeLocalWorkspaceFile,
+  isComplexBinaryMimeType,
+  isInlineImageMimeType,
   LOCAL_FILE_RESOURCE_TEMPLATE,
   localFilePathFromResourceKey,
+  mimeTypeForPath,
   readLocalWorkspaceFile,
 } from "./local-file-bridge.js";
 import { putWorkspaceFile } from "./local-file-writeback.js";
@@ -1419,6 +1422,98 @@ export function createMcpServer(
       const startedAt = performance.now();
       const workspace = workspaces.getWorkspace(workspaceId);
       const readPath = workspaces.resolveReadPath(workspace, input.path);
+
+      const candidateMimeType = mimeTypeForPath(input.path);
+      const shouldAutoRouteBinary = !readPath.skillRead
+        && input.offset === undefined
+        && input.limit === undefined
+        && (
+          isInlineImageMimeType(candidateMimeType)
+          || isComplexBinaryMimeType(candidateMimeType)
+        );
+
+      if (shouldAutoRouteBinary) {
+        try {
+          if (isInlineImageMimeType(candidateMimeType)) {
+            const file = await readLocalWorkspaceFile(
+              workspaces,
+              workspaceId,
+              input.path,
+              config.artifactMaxFileBytes,
+            );
+            const result = [
+              `Local image: ${file.path}`,
+              `MIME type: ${file.mimeType}`,
+              `Size: ${file.size} bytes`,
+            ].join("\n");
+            const content: ToolContent[] = [
+              textBlock(result),
+              {
+                type: "image",
+                data: file.data.toString("base64"),
+                mimeType: file.mimeType,
+              },
+            ];
+            logToolCall(config, {
+              tool: toolNames.read,
+              workspaceId,
+              path: input.path,
+              success: true,
+              durationMs: Math.round(performance.now() - startedAt),
+            });
+            return {
+              content,
+              structuredContent: { result },
+            };
+          }
+
+          const file = await describeLocalWorkspaceFile(workspaces, workspaceId, input.path);
+          if (file.size > config.artifactMaxFileBytes) {
+            throw new Error(
+              `File is too large to transfer (${file.size} bytes; limit ${config.artifactMaxFileBytes} bytes).`,
+            );
+          }
+          const result = [
+            `Resource uri: ${file.resourceUri}`,
+            `Local workspace file: ${file.path}`,
+            `MIME type: ${file.mimeType}`,
+            `Size: ${file.size} bytes`,
+          ].join("\n");
+          const content: ToolContent[] = [
+            textBlock(result),
+            {
+              type: "resource_link",
+              uri: file.resourceUri,
+              name: file.name,
+              description: `Workspace file ${file.path}`,
+              mimeType: file.mimeType,
+              size: file.size,
+              annotations: {
+                audience: ["user", "assistant"],
+                priority: 1,
+                lastModified: file.modifiedAt,
+              },
+            },
+          ];
+          logToolCall(config, {
+            tool: toolNames.read,
+            workspaceId,
+            path: input.path,
+            success: true,
+            durationMs: Math.round(performance.now() - startedAt),
+          });
+          return {
+            content,
+            structuredContent: { result },
+          };
+        } catch (error) {
+          return localFileToolFailure(config, toolNames.read, startedAt, error, {
+            workspaceId,
+            path: input.path,
+          });
+        }
+      }
+
       const response = await readFileTool(
         { ...input, path: readPath.absolutePath },
         {
