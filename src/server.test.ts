@@ -129,7 +129,7 @@ test("readonly mode exposes inspection and Codex bridge tools without mutation o
   ]) {
     assert.equal(names.has(name), true, `${name} should be exposed in readonly mode`);
   }
-  for (const name of ["write", "edit", "apply_patch", "bash", "exec_command", "write_stdin"]) {
+  for (const name of ["write", "edit", "put_file", "apply_patch", "bash", "exec_command", "write_stdin"]) {
     assert.equal(names.has(name), false, `${name} must not be exposed in readonly mode`);
   }
 });
@@ -138,10 +138,14 @@ test("mutable tools require an explicit local-operation request in their descrip
   const full = await fixture(t, { toolMode: "full" });
   const fullTools = new Map((await full.client.listTools()).tools.map((tool) => [tool.name, tool]));
 
-  for (const name of ["write", "edit", "bash"]) {
+  for (const name of ["write", "edit", "put_file", "bash"]) {
     assert.match(fullTools.get(name)?.description ?? "", /only after the user explicitly asks/i);
-    assert.match(fullTools.get(name)?.description ?? "", /do not infer/i);
+    if (name !== "put_file") {
+      assert.match(fullTools.get(name)?.description ?? "", /do not infer/i);
+    }
   }
+  assert.deepEqual(fullTools.get("put_file")?._meta, { "openai/fileParams": ["file"] });
+  assert.equal(fullTools.get("put_file")?.annotations?.destructiveHint, true);
 
   const codex = await fixture(t, { toolMode: "codex" });
   const codexTools = new Map((await codex.client.listTools()).tools.map((tool) => [tool.name, tool]));
@@ -151,7 +155,7 @@ test("mutable tools require an explicit local-operation request in their descrip
     assert.ok(tool, `${name} should be exposed in codex mode`);
     assert.equal(tool.annotations?.readOnlyHint, true);
   }
-  for (const name of ["apply_patch", "exec_command", "write_stdin"]) {
+  for (const name of ["put_file", "apply_patch", "exec_command", "write_stdin"]) {
     assert.match(codexTools.get(name)?.description ?? "", /user explicitly/i);
   }
   assert.match(codex.client.getInstructions() ?? "", /Prefer read, grep, glob, and ls for read-only workspace inspection/);

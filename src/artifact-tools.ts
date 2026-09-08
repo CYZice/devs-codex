@@ -37,7 +37,7 @@ const STALE_PARTIAL_AGE_MS = 24 * 60 * 60 * 1_000;
 const MAX_STALE_PARTIAL_CLEANUP = 32;
 const ARTIFACT_DOWNLOAD_PLATFORMS = new Set<NodeJS.Platform>(["linux"]);
 
-const openAIFileReferenceInputSchema = z.strictObject({
+export const openAIFileReferenceInputSchema = z.strictObject({
   download_url: z.string(),
   file_id: z.string(),
   mime_type: z.string().nullable().optional(),

@@ -20,6 +20,7 @@ import * as z from "zod/v4";
 import { applyPatch } from "./apply-patch.js";
 import {
   isArtifactDownloadSupportedPlatform,
+  openAIFileReferenceInputSchema,
   registerArtifactTools,
 } from "./artifact-tools.js";
 import { loadConfig, type ServerConfig, type WidgetMode } from "./config.js";
@@ -76,6 +77,7 @@ import {
   localFilePathFromResourceKey,
   readLocalWorkspaceFile,
 } from "./local-file-bridge.js";
+import { putWorkspaceFile } from "./local-file-writeback.js";
 
 type Transport = StreamableHTTPServerTransport;
 // MCP clients can reconnect without closing the previous transport. Bound stale
@@ -89,6 +91,12 @@ const WRITE_TOOL_ANNOTATIONS = {
   destructiveHint: true,
   idempotentHint: false,
   openWorldHint: false,
+};
+const FILE_WRITEBACK_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true,
 };
 const EDIT_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
@@ -223,6 +231,7 @@ const toolNames = {
   fileInfo: "file_info",
   getFile: "get_file",
   getImage: "get_image",
+  putFile: "put_file",
   write: "write",
   edit: "edit",
   grep: "grep",
@@ -256,9 +265,12 @@ function serverInstructions(config: ServerConfig): string {
       ? " If the turn successfully modifies files by creating, editing, overwriting, deleting, moving, or applying patches, call show_changes exactly once for that workspace after the final related file change and before your final response so the user can inspect the aggregate diff for that turn. Do not call it after every individual file change; do not skip it because individual file-change tools already returned diffs."
       : "";
   const localFileInstruction = ` For ordinary text and source files, keep using ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls}. Use ${toolNames.fileInfo} to inspect metadata before transferring large or binary files, ${toolNames.getFile} to expose PPT/PPTX, DOC/DOCX, PDF, XLS/XLSX, archives, and other local files to the host as MCP resources, and ${toolNames.getImage} when the model needs the actual pixels of a supported local image.`;
+  const fileWritebackInstruction = config.toolMode === "readonly"
+    ? ""
+    : ` When the user explicitly asks to save a ChatGPT-attached or generated file into the local workspace, use ${toolNames.putFile} with the native file value and a workspace-relative destination. Existing files are preserved unless overwrite=true, which should only be used when replacement is explicitly requested.`;
 
   if (config.toolMode === "codex") {
-      return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Prefer ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} for read-only workspace inspection.${localFileInstruction} Use apply_patch for all file modifications, exec_command for tests, builds, Git inspection, process operations, and commands that genuinely require shell execution, and write_stdin to poll or interact with running processes. Do not use exec_command merely to replace read-only workspace tools. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+      return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Prefer ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} for read-only workspace inspection.${localFileInstruction}${fileWritebackInstruction} Use apply_patch for all file modifications, exec_command for tests, builds, Git inspection, process operations, and commands that genuinely require shell execution, and write_stdin to poll or interact with running processes. Do not use exec_command merely to replace read-only workspace tools. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
   }
 
   if (config.toolMode === "readonly") {
@@ -284,7 +296,7 @@ function serverInstructions(config: ServerConfig): string {
 
   const agentsMd = `Follow instructions returned by ${toolNames.openWorkspace}. Before working under a path listed in availableAgentsFiles, use ${toolNames.read} to inspect that instruction file and follow it. `;
 
-  return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. ${agentsMd}${skills}${inspection}${localFileInstruction} Prefer ${toolNames.edit} for targeted modifications, ${toolNames.write} only for new files or complete rewrites, and ${toolNames.shell} for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not create or modify files with ${toolNames.shell}; avoid shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or any command whose purpose is to write project files.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+  return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. ${agentsMd}${skills}${inspection}${localFileInstruction}${fileWritebackInstruction} Prefer ${toolNames.edit} for targeted modifications, ${toolNames.write} only for new files or complete rewrites, and ${toolNames.shell} for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not create or modify files with ${toolNames.shell}; avoid shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or any command whose purpose is to write project files.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
 }
 
 function formatVisibleAgent(agent: {
@@ -1654,6 +1666,63 @@ export function createMcpServer(
       }
     },
   );
+
+  if (config.toolMode !== "readonly") {
+    registerAppTool(
+      server,
+      toolNames.putFile,
+      {
+        title: "Save host file to workspace",
+        description:
+          "Save one MCP-host-provided native file into an open local workspace only after the user explicitly asks for local file changes. This is the binary-file counterpart to write/apply_patch: use it for generated or modified PPTX, DOCX, PDF, XLSX, images, archives, and other files. Existing destinations are preserved by default; set overwrite=true only when the user explicitly requested replacement.",
+        inputSchema: {
+          file: openAIFileReferenceInputSchema.describe(
+            "Native file value authorized and supplied by the MCP host.",
+          ),
+          workspaceId: z.string().describe(workspaceIdDescription),
+          path: z.string().min(1).describe("Workspace-relative destination file path."),
+          overwrite: z.boolean().optional().describe(
+            "Replace an existing regular file. Defaults to false and should only be true when replacement is explicitly requested.",
+          ),
+        },
+        outputSchema: {
+          path: z.string(),
+          size: z.number().int().nonnegative(),
+          sha256: z.string(),
+          overwritten: z.boolean(),
+        },
+        _meta: { "openai/fileParams": ["file"] },
+        annotations: FILE_WRITEBACK_ANNOTATIONS,
+      },
+      async ({ file, workspaceId, path, overwrite }) => {
+        const startedAt = performance.now();
+        try {
+          const result = await putWorkspaceFile({
+            adapters: incomingArtifactAdapters,
+            workspaces,
+            workspaceId,
+            file,
+            path,
+            overwrite: overwrite ?? false,
+            maxFileBytes: config.artifactMaxFileBytes,
+          });
+          logToolCall(config, {
+            tool: toolNames.putFile,
+            workspaceId,
+            path,
+            success: true,
+            durationMs: Math.round(performance.now() - startedAt),
+          });
+          return {
+            content: [textBlock(JSON.stringify(result))],
+            structuredContent: { ...result },
+          };
+        } catch (error) {
+          return localFileToolFailure(config, toolNames.putFile, startedAt, error, { workspaceId, path });
+        }
+      },
+    );
+  }
 
   if (config.toolMode === "minimal" || config.toolMode === "full") {
   registerAppTool(
