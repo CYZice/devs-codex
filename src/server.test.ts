@@ -106,6 +106,7 @@ test("readonly mode exposes inspection and Codex bridge tools without mutation o
       "Use open_workspace only when project files or Git state need inspection. Reuse its workspaceId for continued local work or when codex_dispatch creates a new thread for that workspace.",
       "Follow instructions and relevant skills returned by open_workspace.",
       "Use read, grep, glob, and ls for read-only workspace inspection.",
+      "Use file_info for local file metadata, get_file to expose binary or complex local documents as MCP resources, and get_image when the model needs local image pixels.",
       'If the user refers to "my Obsidian", Obsidian notes, or an Obsidian Vault, use the default Vault workspace at D:\\Obsidian\\ABCDE. Call open_workspace with that path once, then reuse the returned workspaceId. Only ask for a Vault path if opening that workspace is rejected or unavailable. Use workspace file tools such as grep, read, glob, and ls for ordinary Markdown inspection; use the obsidian-cli skill for Vault-semantic operations.',
       "Only use codex_dispatch when the user explicitly asks or confirms the exact prompt and delivery mode. start requires an idle existing thread or creates a real new thread; queue uses Codex Mobile's queue; steer changes only the real active turn. Use codex_turn_status to inspect state and codex_interrupt only for an explicitly identified active turn. Never alter Codex sandbox, approval, or permission settings or auto-approve requests.",
     ].join("\n\n"),
@@ -114,6 +115,9 @@ test("readonly mode exposes inspection and Codex bridge tools without mutation o
   for (const name of [
     "open_workspace",
     "read",
+    "file_info",
+    "get_file",
+    "get_image",
     "grep",
     "glob",
     "ls",
@@ -152,6 +156,67 @@ test("mutable tools require an explicit local-operation request in their descrip
   }
   assert.match(codex.client.getInstructions() ?? "", /Prefer read, grep, glob, and ls for read-only workspace inspection/);
   assert.match(codex.client.getInstructions() ?? "", /Do not use exec_command merely to replace read-only workspace tools/);
+});
+
+test("workspace file bridge exposes binary resources and inline images without leaking host paths", async (t) => {
+  const context = await fixture(t, { toolMode: "readonly" });
+  const deckBytes = Buffer.from("PK\u0003\u0004fake-pptx-binary\u0000payload", "utf8");
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await writeFile(join(context.project, "deck.pptx"), deckBytes);
+  await writeFile(join(context.project, "pixel.png"), pngBytes);
+  const opened = await callOpen(context.client, context.project, "chat-file-bridge");
+  const workspaceId = structuredContent(opened).workspaceId as string;
+
+  const info = await context.client.callTool({
+    name: "file_info",
+    arguments: { workspaceId, path: "deck.pptx" },
+  });
+  assert.deepEqual(structuredContent(info), {
+    path: "deck.pptx",
+    name: "deck.pptx",
+    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    size: deckBytes.length,
+    modifiedAt: structuredContent(info).modifiedAt,
+    resourceUri: structuredContent(info).resourceUri,
+  });
+
+  const exposed = await context.client.callTool({
+    name: "get_file",
+    arguments: { workspaceId, path: "deck.pptx" },
+  });
+  const exposedContent = exposed.content as Array<Record<string, unknown>>;
+  const resourceLink = exposedContent.find((item) => item.type === "resource_link");
+  assert.ok(resourceLink);
+  assert.equal(resourceLink.name, "deck.pptx");
+  assert.equal(resourceLink.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  assert.equal(typeof resourceLink.uri, "string");
+  assert.match(resourceLink.uri as string, /^devcodex:\/\/workspace-file\//u);
+  assert.doesNotMatch(responseText(exposed), /devspace-server-test-/u);
+  assert.match(responseText(exposed), /^Resource uri: devcodex:\/\/workspace-file\//u);
+
+  const resource = await context.client.readResource({ uri: resourceLink.uri as string });
+  const contents = resource.contents[0] as { blob?: string; mimeType?: string } | undefined;
+  assert.equal(contents?.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  assert.equal(Buffer.from(contents?.blob ?? "", "base64").equals(deckBytes), true);
+
+  const image = await context.client.callTool({
+    name: "get_image",
+    arguments: { workspaceId, path: "pixel.png" },
+  });
+  const imageContent = image.content as Array<Record<string, unknown>>;
+  const imageBlock = imageContent.find((item) => item.type === "image");
+  assert.ok(imageBlock);
+  assert.equal(imageBlock.mimeType, "image/png");
+  assert.equal(Buffer.from(imageBlock.data as string, "base64").equals(pngBytes), true);
+
+  const traversal = await context.client.callTool({
+    name: "get_file",
+    arguments: { workspaceId, path: "../outside.pptx" },
+  });
+  assert.equal(traversal.isError, true);
 });
 
 test("concurrent checkout opens return one full context and one reuse instruction", async (t) => {

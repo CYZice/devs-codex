@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { access, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
@@ -70,6 +70,12 @@ import {
   getLocalAgentProviderAvailabilitySnapshot,
   type LocalAgentProviderAvailability,
 } from "./local-agent-availability.js";
+import {
+  describeLocalWorkspaceFile,
+  LOCAL_FILE_RESOURCE_TEMPLATE,
+  localFilePathFromResourceKey,
+  readLocalWorkspaceFile,
+} from "./local-file-bridge.js";
 
 type Transport = StreamableHTTPServerTransport;
 // MCP clients can reconnect without closing the previous transport. Bound stale
@@ -126,7 +132,20 @@ interface RunningServer {
 
 type ToolContent =
   | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
+  | { type: "image"; data: string; mimeType: string }
+  | {
+      type: "resource_link";
+      uri: string;
+      name: string;
+      description?: string;
+      mimeType?: string;
+      size?: number;
+      annotations?: {
+        audience?: Array<"user" | "assistant">;
+        priority?: number;
+        lastModified?: string;
+      };
+    };
 
 interface WorkspaceAppManifestEntry {
   file: string;
@@ -201,6 +220,9 @@ const toolNames = {
   codexTurnStatus: "codex_turn_status",
   codexInterrupt: "codex_interrupt",
   read: "read",
+  fileInfo: "file_info",
+  getFile: "get_file",
+  getImage: "get_image",
   write: "write",
   edit: "edit",
   grep: "grep",
@@ -233,9 +255,10 @@ function serverInstructions(config: ServerConfig): string {
     config.widgets === "changes" && config.toolMode !== "readonly"
       ? " If the turn successfully modifies files by creating, editing, overwriting, deleting, moving, or applying patches, call show_changes exactly once for that workspace after the final related file change and before your final response so the user can inspect the aggregate diff for that turn. Do not call it after every individual file change; do not skip it because individual file-change tools already returned diffs."
       : "";
+  const localFileInstruction = ` For ordinary text and source files, keep using ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls}. Use ${toolNames.fileInfo} to inspect metadata before transferring large or binary files, ${toolNames.getFile} to expose PPT/PPTX, DOC/DOCX, PDF, XLS/XLSX, archives, and other local files to the host as MCP resources, and ${toolNames.getImage} when the model needs the actual pixels of a supported local image.`;
 
   if (config.toolMode === "codex") {
-      return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Prefer ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} for read-only workspace inspection. Use apply_patch for all file modifications, exec_command for tests, builds, Git inspection, process operations, and commands that genuinely require shell execution, and write_stdin to poll or interact with running processes. Do not use exec_command merely to replace read-only workspace tools. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+      return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. Prefer ${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} for read-only workspace inspection.${localFileInstruction} Use apply_patch for all file modifications, exec_command for tests, builds, Git inspection, process operations, and commands that genuinely require shell execution, and write_stdin to poll or interact with running processes. Do not use exec_command merely to replace read-only workspace tools. Follow instructions returned by ${toolNames.openWorkspace}; read applicable instruction and skill files before working in their scope.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
   }
 
   if (config.toolMode === "readonly") {
@@ -245,6 +268,7 @@ function serverInstructions(config: ServerConfig): string {
       "Use open_workspace only when project files or Git state need inspection. Reuse its workspaceId for continued local work or when codex_dispatch creates a new thread for that workspace.",
       "Follow instructions and relevant skills returned by open_workspace.",
       "Use read, grep, glob, and ls for read-only workspace inspection.",
+      `Use ${toolNames.fileInfo} for local file metadata, ${toolNames.getFile} to expose binary or complex local documents as MCP resources, and ${toolNames.getImage} when the model needs local image pixels.`,
       OBSIDIAN_WORKSPACE_INSTRUCTION.trim(),
       "Only use codex_dispatch when the user explicitly asks or confirms the exact prompt and delivery mode. start requires an idle existing thread or creates a real new thread; queue uses Codex Mobile's queue; steer changes only the real active turn. Use codex_turn_status to inspect state and codex_interrupt only for an explicitly identified active turn. Never alter Codex sandbox, approval, or permission settings or auto-approve requests.",
     ].join("\n\n");
@@ -260,7 +284,7 @@ function serverInstructions(config: ServerConfig): string {
 
   const agentsMd = `Follow instructions returned by ${toolNames.openWorkspace}. Before working under a path listed in availableAgentsFiles, use ${toolNames.read} to inspect that instruction file and follow it. `;
 
-  return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. ${agentsMd}${skills}${inspection}Prefer ${toolNames.edit} for targeted modifications, ${toolNames.write} only for new files or complete rewrites, and ${toolNames.shell} for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not create or modify files with ${toolNames.shell}; avoid shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or any command whose purpose is to write project files.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
+  return `Use DevSpace for coding work. ${LOCAL_OPERATION_REQUIREMENT} Call ${toolNames.openWorkspace} once for each project folder or isolated worktree, then keep using its workspaceId. During continued work in the same project or worktree, do not call ${toolNames.openWorkspace} again. Open another workspace only when changing projects, switching checkout/worktree mode, creating another isolated worktree, or when the current workspaceId is rejected. ${agentsMd}${skills}${inspection}${localFileInstruction} Prefer ${toolNames.edit} for targeted modifications, ${toolNames.write} only for new files or complete rewrites, and ${toolNames.shell} for tests, builds, git inspection, package scripts, and commands that are better executed by the shell. Do not create or modify files with ${toolNames.shell}; avoid shell redirection, heredocs, tee, sed -i, perl -i, node/python/ruby scripts, or any command whose purpose is to write project files.${OBSIDIAN_WORKSPACE_INSTRUCTION}${codexInstruction}${artifactInstruction}${showChangesInstruction}`;
 }
 
 function formatVisibleAgent(agent: {
@@ -429,6 +453,29 @@ function codexToolFailure(
     content,
     structuredContent: { code, message },
   };
+}
+
+function localFileToolFailure(
+  config: ServerConfig,
+  tool: string,
+  startedAt: number,
+  error: unknown,
+  fields: { workspaceId?: string; path?: string } = {},
+) {
+  const message = error instanceof Error ? error.message : String(error);
+  const content = [textBlock(message)];
+  logFailedToolResponse(config, { tool, ...fields }, content, startedAt);
+  return {
+    isError: true,
+    content,
+    structuredContent: { message },
+  };
+}
+
+function resourceTemplateVariable(value: string | string[] | undefined, name: string): string {
+  if (typeof value === "string" && value.length > 0) return value;
+  if (Array.isArray(value) && value.length === 1 && value[0]) return value[0];
+  throw new Error(`Missing or invalid ${name} in workspace file resource URI.`);
 }
 
 async function resolveCodexTargetCwd(
@@ -847,6 +894,42 @@ export function createMcpServer(
               ui: {
                 csp: appCsp(config),
               },
+            },
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    "Workspace file",
+    new ResourceTemplate(LOCAL_FILE_RESOURCE_TEMPLATE, { list: undefined }),
+    {
+      description:
+        "Binary or text file exposed from an already-open DevSpace workspace. The URI carries an opaque workspace-scoped file key; reads are revalidated against the current workspace root.",
+    },
+    async (uri, variables) => {
+      const workspaceId = resourceTemplateVariable(variables.workspaceId, "workspaceId");
+      const fileKey = resourceTemplateVariable(variables.fileKey, "fileKey");
+      const path = localFilePathFromResourceKey(fileKey);
+      const file = await readLocalWorkspaceFile(
+        workspaces,
+        workspaceId,
+        path,
+        config.artifactMaxFileBytes,
+      );
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: file.mimeType,
+            blob: file.data.toString("base64"),
+            _meta: {
+              name: file.name,
+              size: file.size,
+              modifiedAt: file.modifiedAt,
+              workspaceId: file.workspaceId,
+              path: file.path,
             },
           },
         ],
@@ -1371,6 +1454,204 @@ export function createMcpServer(
           result: contentText(response.content),
         },
       };
+    },
+  );
+
+  registerAppTool(
+    server,
+    toolNames.fileInfo,
+    {
+      title: "Inspect local file",
+      description:
+        "Inspect one file inside an open workspace without transferring its bytes. Use this before get_file for large or binary files to learn the normalized path, MIME type, size, and modification time.",
+      inputSchema: {
+        workspaceId: z.string().describe(workspaceIdDescription),
+        path: z.string().min(1).describe("File path relative to the workspace root."),
+      },
+      outputSchema: {
+        path: z.string(),
+        name: z.string(),
+        mimeType: z.string(),
+        size: z.number().int().nonnegative(),
+        modifiedAt: z.string(),
+        resourceUri: z.string(),
+      },
+      _meta: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ workspaceId, path }) => {
+      const startedAt = performance.now();
+      try {
+        const file = await describeLocalWorkspaceFile(workspaces, workspaceId, path);
+        const result = {
+          path: file.path,
+          name: file.name,
+          mimeType: file.mimeType,
+          size: file.size,
+          modifiedAt: file.modifiedAt,
+          resourceUri: file.resourceUri,
+        };
+        logToolCall(config, {
+          tool: toolNames.fileInfo,
+          workspaceId,
+          path,
+          success: true,
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+        return {
+          content: [
+            textBlock([
+              `Path: ${result.path}`,
+              `Name: ${result.name}`,
+              `MIME type: ${result.mimeType}`,
+              `Size: ${result.size} bytes`,
+              `Modified: ${result.modifiedAt}`,
+            ].join("\n")),
+          ],
+          structuredContent: result,
+        };
+      } catch (error) {
+        return localFileToolFailure(config, toolNames.fileInfo, startedAt, error, { workspaceId, path });
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    toolNames.getFile,
+    {
+      title: "Expose local file",
+      description:
+        "Expose one existing workspace file to the MCP host as a resource link. Use this for PPT/PPTX, Word, PDF, Excel, archives, and other binary or complex files that the host should consume as a real file instead of reading as text. The file bytes are fetched lazily through resources/read and are limited by the configured artifact size limit.",
+      inputSchema: {
+        workspaceId: z.string().describe(workspaceIdDescription),
+        path: z.string().min(1).describe("File path relative to the workspace root."),
+      },
+      outputSchema: {
+        path: z.string(),
+        name: z.string(),
+        mimeType: z.string(),
+        size: z.number().int().nonnegative(),
+        modifiedAt: z.string(),
+        resourceUri: z.string(),
+      },
+      _meta: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ workspaceId, path }) => {
+      const startedAt = performance.now();
+      try {
+        const file = await describeLocalWorkspaceFile(workspaces, workspaceId, path);
+        if (file.size > config.artifactMaxFileBytes) {
+          throw new Error(
+            `File is too large to transfer (${file.size} bytes; limit ${config.artifactMaxFileBytes} bytes).`,
+          );
+        }
+        const result = {
+          path: file.path,
+          name: file.name,
+          mimeType: file.mimeType,
+          size: file.size,
+          modifiedAt: file.modifiedAt,
+          resourceUri: file.resourceUri,
+        };
+        const content: ToolContent[] = [
+          textBlock([
+            `Resource uri: ${file.resourceUri}`,
+            `Local workspace file: ${file.path}`,
+            `MIME type: ${file.mimeType}`,
+            `Size: ${file.size} bytes`,
+          ].join("\n")),
+          {
+            type: "resource_link",
+            uri: file.resourceUri,
+            name: file.name,
+            description: `Workspace file ${file.path}`,
+            mimeType: file.mimeType,
+            size: file.size,
+            annotations: {
+              audience: ["user", "assistant"],
+              priority: 1,
+              lastModified: file.modifiedAt,
+            },
+          },
+        ];
+        logToolCall(config, {
+          tool: toolNames.getFile,
+          workspaceId,
+          path,
+          success: true,
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+        return { content, structuredContent: result };
+      } catch (error) {
+        return localFileToolFailure(config, toolNames.getFile, startedAt, error, { workspaceId, path });
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    toolNames.getImage,
+    {
+      title: "Read local image",
+      description:
+        "Read a PNG, JPEG, GIF, or WebP file inside an open workspace and return its actual pixels to the MCP host. Use this when visual inspection matters; use get_file for other image formats or when the host needs the file itself.",
+      inputSchema: {
+        workspaceId: z.string().describe(workspaceIdDescription),
+        path: z.string().min(1).describe("Image path relative to the workspace root."),
+      },
+      outputSchema: {
+        path: z.string(),
+        name: z.string(),
+        mimeType: z.string(),
+        size: z.number().int().nonnegative(),
+        modifiedAt: z.string(),
+      },
+      _meta: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ workspaceId, path }) => {
+      const startedAt = performance.now();
+      try {
+        const file = await readLocalWorkspaceFile(
+          workspaces,
+          workspaceId,
+          path,
+          config.artifactMaxFileBytes,
+        );
+        const supported = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+        if (!supported.has(file.mimeType)) {
+          throw new Error(
+            `Unsupported inline image type ${file.mimeType}. Use get_file to expose this file instead.`,
+          );
+        }
+        const result = {
+          path: file.path,
+          name: file.name,
+          mimeType: file.mimeType,
+          size: file.size,
+          modifiedAt: file.modifiedAt,
+        };
+        const content: ToolContent[] = [
+          textBlock(`Local image: ${file.path}`),
+          {
+            type: "image",
+            data: file.data.toString("base64"),
+            mimeType: file.mimeType,
+          },
+        ];
+        logToolCall(config, {
+          tool: toolNames.getImage,
+          workspaceId,
+          path,
+          success: true,
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+        return { content, structuredContent: result };
+      } catch (error) {
+        return localFileToolFailure(config, toolNames.getImage, startedAt, error, { workspaceId, path });
+      }
     },
   );
 
