@@ -70,8 +70,10 @@ public sealed record RecoveryDecision(bool ShouldRecover, int Attempt)
 public sealed class ComponentRecoveryTracker
 {
     private readonly int _failureThreshold;
+    private readonly int _healthyThreshold;
     private readonly TimeSpan[] _retryDelays;
     private int _consecutiveFailures;
+    private int _consecutiveHealthy;
     private int _attempts;
     private DateTimeOffset _nextAttemptAt = DateTimeOffset.MinValue;
 
@@ -79,8 +81,9 @@ public sealed class ComponentRecoveryTracker
     {
         if (failureThreshold < 1) throw new ArgumentOutOfRangeException(nameof(failureThreshold));
         _failureThreshold = failureThreshold;
+        _healthyThreshold = 3;
         _retryDelays = retryDelays.Length == 0
-            ? [TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)]
+            ? [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(15)]
             : retryDelays;
     }
 
@@ -88,22 +91,26 @@ public sealed class ComponentRecoveryTracker
     {
         if (healthy)
         {
-            Reset();
+            _consecutiveFailures = 0;
+            _consecutiveHealthy++;
+            if (_consecutiveHealthy >= _healthyThreshold) Reset();
             return RecoveryDecision.None;
         }
 
+        _consecutiveHealthy = 0;
         _consecutiveFailures++;
-        if (_consecutiveFailures < _failureThreshold || _attempts >= _retryDelays.Length || now < _nextAttemptAt)
+        if (_consecutiveFailures < _failureThreshold || now < _nextAttemptAt)
             return RecoveryDecision.None;
 
         var attempt = ++_attempts;
-        _nextAttemptAt = now + _retryDelays[attempt - 1];
+        _nextAttemptAt = now + _retryDelays[Math.Min(attempt - 1, _retryDelays.Length - 1)];
         return new(true, attempt);
     }
 
     public void Reset()
     {
         _consecutiveFailures = 0;
+        _consecutiveHealthy = 0;
         _attempts = 0;
         _nextAttemptAt = DateTimeOffset.MinValue;
     }

@@ -2109,8 +2109,26 @@ export function createServer(
     }),
   );
 
+  const healthPayload = () => ({
+    ok: true,
+    name: "devspace",
+    service: "mcp",
+    mcpPath: "/mcp",
+    publicBaseUrl: config.publicBaseUrl,
+    oauth: {
+      enabled: true,
+      resource: resourceServerUrl.toString(),
+    },
+  });
+
   app.get("/healthz", (_req, res) => {
-    res.json({ ok: true, name: "devspace" });
+    res.json(healthPayload());
+  });
+
+  // Keep readiness separate so supervisors can distinguish a live process from
+  // an HTTP server that has not finished binding its MCP route.
+  app.get("/readyz", (_req, res) => {
+    res.status(200).json(healthPayload());
   });
 
   app.all("/mcp", async (req, res) => {

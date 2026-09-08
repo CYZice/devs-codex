@@ -24,7 +24,7 @@ Desktop takeover is complete only after the duplicate Mobile/FRPC tasks are disa
 
 1. A .NET 8 WPF tray process owns four direct child processes through four small adapters.
 2. The two chains start concurrently: DevCodex then Tunnel; Mobile then FRPC. Stop order is reversed.
-3. Startup readiness checks run every 750 ms for a bounded period. Stable health checks run every 30 seconds and never issue MCP or Codex business calls.
-4. Process exit changes state to failed and writes one controller event. V1 does not automatically restart it.
+3. Startup readiness checks run every 750 ms for a bounded period. Stable health checks run every 10 seconds and never issue MCP or Codex business calls. Tunnel health also requires a successful control-plane poll within the last five minutes.
+4. Unhealthy managed processes restart automatically after three failed checks. Tunnel recovery restarts the tunnel twice, then escalates to the DevCodex + Tunnel chain with retry backoff capped at 15 minutes.
 5. Settings write the existing backend configuration files. Desktop-only secrets use current-user Windows DPAPI; secrets are never written to controller logs or shown by default.
 6. Logs rotate at 5 MB with three retained files; the log window reads only the latest 400 lines.

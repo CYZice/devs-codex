@@ -218,17 +218,20 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        _controller.Write($"Auto recovery {component} attempt {decision.Attempt} started");
+        var recoveryScope = component == ManagedComponent.Tunnel && decision.Attempt >= 3
+            ? "DevCodex + Tunnel"
+            : component.ToString();
+        _controller.Write($"Auto recovery {component} attempt {decision.Attempt} started ({recoveryScope})");
         var result = component switch
         {
             ManagedComponent.DevCodex => await RestartPrimaryAsync(component, _tunnel, _dev, token).ConfigureAwait(false),
             ManagedComponent.Mobile => await RestartPrimaryAsync(component, _frpc, _mobile, token).ConfigureAwait(false),
+            ManagedComponent.Tunnel when decision.Attempt >= 3 => await RestartPrimaryAsync(ManagedComponent.DevCodex, _tunnel, _dev, token).ConfigureAwait(false),
             ManagedComponent.Tunnel => await RestartSingleAsync(component, _tunnel, token).ConfigureAwait(false),
             ManagedComponent.Frpc => await RestartSingleAsync(component, _frpc, token).ConfigureAwait(false),
             _ => LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, "Unknown component."),
         };
         _controller.Write($"Auto recovery {component} attempt {decision.Attempt} {(result.Succeeded ? "completed" : "failed")}: {result.Message}");
-        if (result.Succeeded) _recovery[component].Reset();
     }
 
     private bool IsDesiredRunning(ManagedComponent component)

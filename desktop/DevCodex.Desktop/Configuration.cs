@@ -24,6 +24,54 @@ public sealed class DesktopSettings
     public bool StartWithWindows { get; set; }
 }
 
+public static class SystemProxyResolver
+{
+    private const string InternetSettingsKey = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+
+    public static string? ResolveHttpProxy()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InternetSettingsKey);
+            if (key?.GetValue("ProxyEnable") is not int enabled || enabled == 0) return EnvironmentProxy();
+            var configured = key.GetValue("ProxyServer") as string;
+            return NormalizeProxy(SelectProxyValue(configured)) ?? EnvironmentProxy();
+        }
+        catch
+        {
+            return EnvironmentProxy();
+        }
+    }
+
+    public static string? NormalizeProxy(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        value = value.Trim();
+        if (value.Contains("=", StringComparison.Ordinal)) value = SelectProxyValue(value) ?? "";
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            ? uri.ToString().TrimEnd('/')
+            : Uri.TryCreate($"http://{value}", UriKind.Absolute, out uri) && !string.IsNullOrWhiteSpace(uri.Host) && uri.Port > 0
+                ? uri.ToString().TrimEnd('/')
+                : null;
+    }
+
+    private static string? SelectProxyValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var entries = value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var https = entries.FirstOrDefault(x => x.StartsWith("https=", StringComparison.OrdinalIgnoreCase));
+        if (https is not null) return https[(https.IndexOf('=') + 1)..];
+        var http = entries.FirstOrDefault(x => x.StartsWith("http=", StringComparison.OrdinalIgnoreCase));
+        if (http is not null) return http[(http.IndexOf('=') + 1)..];
+        return entries.FirstOrDefault(x => !x.Contains('=', StringComparison.Ordinal));
+    }
+
+    private static string? EnvironmentProxy() =>
+        NormalizeProxy(Environment.GetEnvironmentVariable("HTTPS_PROXY")) ??
+        NormalizeProxy(Environment.GetEnvironmentVariable("HTTP_PROXY"));
+}
+
 public sealed class SettingsStore
 {
     private readonly string _path = Path.Combine(AppDiscovery.FindDesktopDataDirectory(), "settings.json");
@@ -188,7 +236,18 @@ internal static class AppDiscovery
         return @"D:\Microsoft VS Code\devcodex";
     }
     public static string FindNode() => FindManagedRoot() is { } root ? Path.Combine(root, "runtime", "node", "node.exe") : File.Exists(@"D:\Program Files\nodejs\node.exe") ? @"D:\Program Files\nodejs\node.exe" : "node.exe";
-    public static string FindCodexExecutable() => FindManagedRoot() is { } root ? Path.Combine(root, "runtime", "codex", "codex.exe") : @"D:\Program Files\nodejs\node_global\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe";
+    public static string FindCodexExecutable()
+    {
+        var overridePath = Environment.GetEnvironmentVariable("CODEXUI_CODEX_COMMAND");
+        if (!string.IsNullOrWhiteSpace(overridePath) && File.Exists(overridePath)) return overridePath;
+
+        var localPath = @"D:\Program Files\nodejs\node_global\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe";
+        if (File.Exists(localPath)) return localPath;
+
+        return FindManagedRoot() is { } root
+            ? Path.Combine(root, "runtime", "codex", "codex.exe")
+            : localPath;
+    }
     public static string FindMobileEntry() => FindManagedRoot() is { } root ? Path.Combine(root, "components", "codex-mobile", "node_modules", "codexapp", "dist-cli", "index.js") : Path.Combine(Directory.GetParent(FindDevCodexRoot())?.FullName ?? @"D:\Microsoft VS Code", "codex-mobile", "dist-cli", "index.js");
     public static string FindFrpcExecutable() => FindManagedRoot() is { } root ? Path.Combine(root, "components", "frpc", "frpc.exe") : @"C:\ProgramData\frp-codex\frpc.exe";
     public static string FindFrpcConfig() => FindManagedRoot() is { } root ? Path.Combine(root, "data", "frpc", "frpc.toml") : @"C:\ProgramData\frp-codex\frpc.toml";
