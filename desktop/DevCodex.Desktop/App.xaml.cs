@@ -92,11 +92,16 @@ public partial class App : System.Windows.Application
     {
         try
         {
-            var settings = new SettingsWindow(settingsStore, backendConfig) { Owner = owner };
-            settings.Show();
+            var windowCountBeforeSettings = System.Windows.Application.Current.Windows.Count;
+            owner.ShowSettingsPage();
             await Task.Delay(800);
-            settings.Close();
-            logs["controller"].Write("UI smoke: Settings opened and closed");
+            var windowCountAfterSettings = System.Windows.Application.Current.Windows.Count;
+            if (windowCountAfterSettings != windowCountBeforeSettings)
+            {
+                throw new InvalidOperationException($"Settings navigation opened a new window ({windowCountBeforeSettings} -> {windowCountAfterSettings}).");
+            }
+            owner.ShowOverviewPage();
+            logs["controller"].Write("UI smoke: Settings opened inline and returned to overview");
 
             var logWindow = new LogsWindow(logs) { Owner = owner };
             logWindow.Show();

@@ -38,10 +38,10 @@
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                     <StackPanel Margin="0,18,0,0">
                         <TextBlock Text="WORKSPACE" FontSize="9" FontWeight="SemiBold" Foreground="#A1A1AA" Margin="22,0,0,8" />
-                        <Button Style="{StaticResource NavButton}" Tag="Active">
+                        <Button x:Name="OverviewNavButton" Style="{StaticResource NavButton}" Tag="Active" Click="Overview_Click">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="⌂" FontSize="15" Width="26" /><TextBlock Text="Overview" /></StackPanel>
                         </Button>
-                        <Button Style="{StaticResource NavButton}" Click="Settings_Click">
+                        <Button x:Name="SettingsNavButton" Style="{StaticResource NavButton}" Click="Settings_Click">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="⚙" FontSize="14" Width="26" /><TextBlock Text="Settings" /></StackPanel>
                         </Button>
                         <Button Style="{StaticResource NavButton}" Click="Logs_Click">
@@ -59,7 +59,7 @@
                 </Grid>
             </Border>
 
-            <Grid Grid.Column="1" Margin="34,28,34,26">
+            <Grid x:Name="OverviewPage" Grid.Column="1" Margin="34,28,34,26">
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -100,6 +100,7 @@
                     </StackPanel>
                 </Grid>
             </Grid>
+            <ContentControl x:Name="SettingsHost" Grid.Column="1" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </Window>

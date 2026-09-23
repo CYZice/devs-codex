@@ -1,45 +1,47 @@
-<Window x:Class="DevCodex.Desktop.SettingsWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:local="clr-namespace:DevCodex.Desktop"
-        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Settings" Height="750" Width="760" MinHeight="640" MinWidth="680"
-        WindowStartupLocation="CenterOwner" Background="{StaticResource WindowBackground}"
-        WindowStyle="None" ResizeMode="CanResize" Opacity="0">
-    <shell:WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="6" GlassFrameThickness="0" /></shell:WindowChrome.WindowChrome>
-    <Window.Triggers><EventTrigger RoutedEvent="Window.Loaded"><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.14" /></Storyboard></BeginStoryboard></EventTrigger></Window.Triggers>
+<UserControl x:Class="DevCodex.Desktop.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:DevCodex.Desktop"
+             Background="{StaticResource WindowBackground}">
     <Grid>
-        <Grid.RowDefinitions><RowDefinition Height="42" /><RowDefinition Height="*" /><RowDefinition Height="68" /></Grid.RowDefinitions>
-        <Border Background="#F3F4F5" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
-            <Grid Margin="12,0,8,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><local:BrandIcon Width="22" Height="22" Background="{StaticResource PrimaryText}" Foreground="White" /><TextBlock Text="Settings" FontSize="13" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center" /></StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" shell:WindowChrome.IsHitTestVisibleInChrome="True"><Button Style="{StaticResource IconButton}" Content="—" Click="Minimize_Click" /><Button Style="{StaticResource IconButton}" Content="×" FontSize="18" Click="Close_Click" /></StackPanel>
-            </Grid>
-        </Border>
+        <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="68" /></Grid.RowDefinitions>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="30,26,30,24">
-                <TextBlock Text="Configuration" FontSize="25" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" />
-                <TextBlock Text="Only the settings that normally require manual management." FontSize="12.5" Foreground="{StaticResource SecondaryText}" Margin="0,5,0,24" />
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="34,28,34,24">
+                <TextBlock Text="Configuration" FontSize="27" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" />
+                <TextBlock Text="Local paths, credentials, and remote access settings." FontSize="13" Foreground="{StaticResource SecondaryText}" Margin="0,5,0,24" />
 
                 <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,14">
                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <StackPanel><TextBlock Text="DevCodex" FontSize="14" FontWeight="SemiBold" /><TextBlock Text="Workspace access" FontSize="11" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" /></StackPanel>
-                        <StackPanel Grid.Column="1"><TextBlock Text="Allowed roots" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="AllowedRoots" Height="82" AcceptsReturn="True" VerticalContentAlignment="Top" Margin="0,7,0,10" /><TextBlock x:Name="OwnerState" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /></StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Allowed roots" FontSize="11.5" Foreground="{StaticResource SecondaryText}" />
+                            <TextBox x:Name="AllowedRoots" Height="82" AcceptsReturn="True" VerticalContentAlignment="Top" Margin="0,7,0,10" />
+                            <TextBlock Text="Owner credential" FontSize="11.5" Foreground="{StaticResource SecondaryText}" />
+                            <local:SecretField x:Name="OwnerCredential" Margin="0,7,0,0" />
+                            <TextBlock Text="Read only · used by MCP clients to authenticate with this DevCodex instance" FontSize="10.5" Foreground="#A1A1AA" Margin="0,7,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
                 <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,14">
                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <StackPanel><TextBlock Text="Secure MCP Tunnel" FontSize="14" FontWeight="SemiBold" /><TextBlock Text="ChatGPT access" FontSize="11" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" /></StackPanel>
-                        <StackPanel Grid.Column="1"><TextBlock Text="Tunnel ID" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="TunnelId" Margin="0,7,0,12" /><TextBlock Text="Runtime API Key" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><PasswordBox x:Name="TunnelApiKey" Margin="0,7,0,0" /><TextBlock Text="Leave blank to keep the current key · Local target 127.0.0.1:7676 · TTL 24h" FontSize="10.5" Foreground="#A1A1AA" Margin="0,7,0,0" TextWrapping="Wrap" /></StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Tunnel ID" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="TunnelId" Margin="0,7,0,12" />
+                            <TextBlock Text="Runtime API Key" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><local:SecretField x:Name="TunnelApiKey" Margin="0,7,0,0" />
+                            <TextBlock Text="Use the eye button to inspect the saved key · Local target 127.0.0.1:7676 · TTL 24h" FontSize="10.5" Foreground="#A1A1AA" Margin="0,7,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
                 <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,14">
                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <StackPanel><TextBlock Text="Codex Mobile" FontSize="14" FontWeight="SemiBold" /><TextBlock Text="Remote app access" FontSize="11" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" /></StackPanel>
-                        <StackPanel Grid.Column="1"><TextBlock Text="Access password" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><PasswordBox x:Name="MobilePassword" Margin="0,7,0,0" /><TextBlock Text="Leave blank to keep the current password · 127.0.0.1:5900 · strict port" FontSize="10.5" Foreground="#A1A1AA" Margin="0,7,0,0" /></StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Access password" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><local:SecretField x:Name="MobilePassword" Margin="0,7,0,0" />
+                            <TextBlock Text="Use the eye button to inspect the saved password · 127.0.0.1:5900 · strict port" FontSize="10.5" Foreground="#A1A1AA" Margin="0,7,0,0" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -49,7 +51,7 @@
                         <Grid Grid.Column="1"><Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="105" /></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                             <StackPanel><TextBlock Text="FRPS Server" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="FrpsServer" Margin="0,7,10,12" /></StackPanel>
                             <StackPanel Grid.Column="1"><TextBlock Text="Port" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="FrpsPort" Margin="0,7,0,12" /></StackPanel>
-                            <StackPanel Grid.Row="1"><TextBlock Text="Token" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><PasswordBox x:Name="FrpToken" Margin="0,7,10,0" /></StackPanel>
+                            <StackPanel Grid.Row="1"><TextBlock Text="Token" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><local:SecretField x:Name="FrpToken" Margin="0,7,10,0" /></StackPanel>
                             <StackPanel Grid.Row="1" Grid.Column="1"><TextBlock Text="Remote port" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="RemotePort" Margin="0,7,0,0" /></StackPanel>
                         </Grid>
                     </Grid>
@@ -63,8 +65,8 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Border Grid.Row="2" Background="#FAFAFB" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
-            <Grid Margin="30,0"><TextBlock x:Name="Result" VerticalAlignment="Center" FontSize="11.5" Foreground="DarkGoldenrod" /><StackPanel HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center"><Button Style="{StaticResource SecondaryButton}" Content="Cancel" Click="Close_Click" Margin="0,0,8,0" /><Button Style="{StaticResource PrimaryButton}" Content="Save changes" Click="Save_Click" /></StackPanel></Grid>
+        <Border Grid.Row="1" Background="#FAFAFB" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
+            <Grid Margin="34,0"><TextBlock x:Name="Result" VerticalAlignment="Center" FontSize="11.5" Foreground="DarkGoldenrod" /><StackPanel HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center"><Button Style="{StaticResource SecondaryButton}" Content="Back" Click="Back_Click" Margin="0,0,8,0" /><Button Style="{StaticResource PrimaryButton}" Content="Save changes" Click="Save_Click" /></StackPanel></Grid>
         </Border>
     </Grid>
-</Window>
+</UserControl>

@@ -6,7 +6,7 @@ namespace DevCodex.Desktop;
 
 public partial class MainWindow : Window
 {
-    private readonly ProcessSupervisor _supervisor; private readonly SettingsStore _settingsStore; private readonly BackendConfigService _backendConfig; private readonly LogManager _logs; private bool _allowClose;
+    private readonly ProcessSupervisor _supervisor; private readonly SettingsStore _settingsStore; private readonly BackendConfigService _backendConfig; private readonly LogManager _logs; private bool _allowClose; private SettingsView? _settingsView;
     public MainWindow(ProcessSupervisor supervisor, SettingsStore settingsStore, BackendConfigService backendConfig, LogManager logs)
     {
         InitializeComponent(); _supervisor = supervisor; _settingsStore = settingsStore; _backendConfig = backendConfig; _logs = logs; DataContext = supervisor;
@@ -19,7 +19,31 @@ public partial class MainWindow : Window
     private void RestartAll_Click(object sender, RoutedEventArgs e) => _supervisor.SubmitRestartAll();
     private void ComponentRestart_Click(object? sender, ComponentStatus component) => _supervisor.SubmitRestart(component.Component);
     private void Logs_Click(object sender, RoutedEventArgs e) => new LogsWindow(_logs) { Owner = this }.Show();
-    private void Settings_Click(object sender, RoutedEventArgs e) => new SettingsWindow(_settingsStore, _backendConfig) { Owner = this }.ShowDialog();
+    private void Overview_Click(object sender, RoutedEventArgs e) => ShowOverviewPage();
+    private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettingsPage();
+    public void ShowSettingsPage()
+    {
+        _settingsView ??= CreateSettingsView();
+        _settingsView.Reload();
+        SettingsHost.Content = _settingsView;
+        OverviewPage.Visibility = Visibility.Collapsed;
+        SettingsHost.Visibility = Visibility.Visible;
+        OverviewNavButton.Tag = null;
+        SettingsNavButton.Tag = "Active";
+    }
+    public void ShowOverviewPage()
+    {
+        SettingsHost.Visibility = Visibility.Collapsed;
+        OverviewPage.Visibility = Visibility.Visible;
+        SettingsNavButton.Tag = null;
+        OverviewNavButton.Tag = "Active";
+    }
+    private SettingsView CreateSettingsView()
+    {
+        var view = new SettingsView(_settingsStore, _backendConfig);
+        view.CloseRequested += (_, _) => ShowOverviewPage();
+        return view;
+    }
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

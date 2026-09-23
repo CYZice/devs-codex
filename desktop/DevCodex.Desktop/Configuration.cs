@@ -155,6 +155,11 @@ public sealed class BackendConfigService
         catch { return []; }
     }
     public bool OwnerCredentialConfigured => File.Exists(DevspaceAuthPath) && File.ReadAllText(DevspaceAuthPath).Contains("ownerToken", StringComparison.OrdinalIgnoreCase);
+    public string? GetOwnerCredential()
+    {
+        try { return JsonNode.Parse(File.ReadAllText(DevspaceAuthPath))?["ownerToken"]?.GetValue<string>(); }
+        catch { return null; }
+    }
     public string LoadTunnelId() => File.Exists(TunnelIdPath) ? File.ReadAllText(TunnelIdPath).Trim() : "";
     public string? GetTunnelApiKey() => Secrets.Get("TunnelApiKey") ?? (File.Exists(TunnelApiKeyPath) ? File.ReadAllText(TunnelApiKeyPath).Trim() : null);
     public string? GetMobilePassword() => Secrets.Get("MobilePassword");
