@@ -10,6 +10,7 @@ public partial class App : System.Windows.Application
     private const string ActivationEventName = @"Local\DevCodex.Desktop.Activate";
     private ProcessSupervisor? _supervisor;
     private TrayIconService? _tray;
+    private PocketInterfaceController? _pocket;
     private Mutex? _instanceMutex;
     private EventWaitHandle? _activationEvent;
     private CancellationTokenSource? _activationCancellation;
@@ -42,7 +43,9 @@ public partial class App : System.Windows.Application
         var uiOnly = uiSmokeTest || snapshotArgument is not null || e.Args.Contains("--ui-only", StringComparer.OrdinalIgnoreCase);
         _supervisor = ProcessSupervisor.Create(settings, backendConfig, logs, lifecycleEnabled: !uiOnly);
         var window = new MainWindow(_supervisor, settingsStore, backendConfig, logs);
-        _tray = new TrayIconService(window, _supervisor, logs, ExitAsync);
+        if (!uiOnly) _pocket = new PocketInterfaceController(new ManagedPocketWindow());
+        _tray = new TrayIconService(window, _supervisor, logs, ExitAsync, _pocket);
+        _pocket?.Start();
         window.Show();
         WatchForActivation(window, _supervisor, _activationCancellation.Token);
         if (uiOnly) await _supervisor.ObserveAllAsync();
@@ -135,6 +138,7 @@ public partial class App : System.Windows.Application
 
     private async Task ExitAsync()
     {
+        _pocket?.Dispose();
         if (_supervisor is not null) await _supervisor.RequestStopAllAsync().ConfigureAwait(false);
         _activationCancellation?.Cancel();
         if (_activationWatcher is not null) await _activationWatcher.ConfigureAwait(false);

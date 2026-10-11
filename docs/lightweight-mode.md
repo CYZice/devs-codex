@@ -1,0 +1,15 @@
+# DevCodex lightweight interface
+
+Lightweight behavior preserves the existing four-component supervisor: DevSpace, Secure MCP Tunnel, Pocket and FRPC. It adds interface lifecycle and notifications without changing their startup, recovery or shutdown controls.
+
+The tray has **Open Pocket** and **Release Pocket interface (keep background)**. Open Pocket creates an independent Chrome/Edge app window. The page presents a temporary unique title, then the controller claims its HWND, browser PID/start time and a window ownership property. The title returns to normal after the claim. Release asks the page to save its composer and browsing state; only its successful, matching acknowledgment permits closing the owned HWND. There is no browser/process termination and no automatic release in this version.
+
+Reopen restores the route, draft and message anchor. Fresh-page recovery uses the existing state snapshot path; it does not assume the previous page's in-memory replay cursor survived closing. Recording/transcription, unfinished uploads/submissions, dialogs, review/settings surfaces and storage failures prevent release. A manually opened tab or PWA is not silently adopted; use the tray's Open Pocket action for managed release.
+
+The native controller subscribes to a local-only Pocket SSE endpoint. Frames contain readiness/approval counts, thread IDs, completion/failure notices and interface handshake fields. It does not download conversation history or command contents. The connection retries independently and has header/heartbeat timeouts. Reconnecting reports existing pending approvals. Clicking a notification opens Pocket; approvals remain in the backend until handled.
+
+Pocket bounds reconstructed snapshot, pagination, stream and live-state caches to a combined 64 MiB of estimated serialized payload plus per-cache thread limits. This is not a JS heap/RSS limit: references, object overhead, protected tool repair copies, task state and active search indexes also occupy memory. Idle sweeps release stale entries; full-text indexes expire after 5 minutes without searches. Repair copies are reclaimed only after a raw persisted read confirms their data, with serial idle reconciliation and retry backoff. Hidden pages defer heavy realtime state handling and resync on foreground.
+
+Verification must include both updated Desktop and Pocket packages. Older installed executables do not gain the tray actions from source changes. Build/test independently first; deploying the backend or restarting Desktop can affect active tasks because normal Desktop exit stops its four components. Interface release itself must not call any supervisor lifecycle action.
+
+Manual test: `../codex-mobile/tests/thread-loading-state/lightweight-interface-release.md` in the companion repository. Backend unit tests exercise 1,000-thread retention, idle sweeps, protected result acknowledgment, save failures and release timeouts. Desktop tests verify that a matching save acknowledgment is required, including acknowledgment arriving before its HTTP response.
