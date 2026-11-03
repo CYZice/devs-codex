@@ -28,9 +28,10 @@ if ($listener.Count -gt 0) {
     $registry = Get-Content -LiteralPath (Join-Path $root 'data\desktop\managed-processes.json') -Raw | ConvertFrom-Json
     $record = $registry.DevCodex
     $service = Get-Process -Id $record.ProcessId -ErrorAction Stop
+    $recordedStart = [DateTimeOffset]$record.StartTimeUtc
     if (@($listener.OwningProcess | Select-Object -Unique).Count -ne 1 -or $listener[0].OwningProcess -ne $service.Id -or
         $service.Path -ne $record.ExecutablePath -or
-        [Math]::Abs(($service.StartTime.ToUniversalTime() - [DateTime]::Parse($record.StartTimeUtc).ToUniversalTime()).TotalSeconds) -gt 1) {
+        [Math]::Abs(($service.StartTime.ToUniversalTime() - $recordedStart.UtcDateTime).TotalSeconds) -gt 1) {
         throw 'DevSpace listener ownership could not be confirmed; no service was stopped.'
     }
     Write-Output "Stopping managed DevSpace PID $($service.Id) for update."
