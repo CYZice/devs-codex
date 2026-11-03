@@ -13,15 +13,17 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     private readonly PeriodicTimer _healthTimer = new(TimeSpan.FromSeconds(10));
     private readonly LifecycleScheduler _scheduler = new();
     private readonly Dictionary<ManagedComponent, ComponentRecoveryTracker> _recovery;
-    private readonly HashSet<ManagedComponent> _desiredRunning = Enum.GetValues<ManagedComponent>().ToHashSet();
+    private readonly HashSet<ManagedComponent> _desiredRunning = [];
+    private readonly DesktopSettings _settings;
     private readonly object _desiredSync = new();
     private readonly bool _lifecycleEnabled;
     private string? _lastError;
     private string _currentOperation = "Idle";
 
-    private ProcessSupervisor(DevCodexAdapter dev, TunnelAdapter tunnel, MobileAdapter mobile, FrpcAdapter frpc, LogManager logs, bool lifecycleEnabled)
+    private ProcessSupervisor(DevCodexAdapter dev, TunnelAdapter tunnel, MobileAdapter mobile, FrpcAdapter frpc, LogManager logs, bool lifecycleEnabled, DesktopSettings settings)
     {
         _dev = dev;
+        _settings = settings;
         _tunnel = tunnel;
         _mobile = mobile;
         _frpc = frpc;
@@ -41,7 +43,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     {
         var runtime = new RuntimeSecrets(config.Secrets);
         var registry = new ManagedProcessRegistry(Path.Combine(AppDiscovery.FindDesktopDataDirectory(), "managed-processes.json"));
-        return new(new(settings, runtime, logs, registry), new(settings, config, runtime, logs, registry), new(settings, config, logs, registry), new(settings, config, logs, registry), logs, lifecycleEnabled);
+        return new(new(settings, runtime, logs, registry), new(settings, config, runtime, logs, registry), new(settings, config, logs, registry), new(settings, config, logs, registry), logs, lifecycleEnabled, settings);
     }
 
     private ProcessComponentAdapter[] Components => [_dev, _tunnel, _mobile, _frpc];
@@ -53,7 +55,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     public bool LifecycleEnabled => _lifecycleEnabled && !IsBusy;
     public string CurrentOperation { get => _currentOperation; private set { _currentOperation = value; PropertyChanged?.Invoke(this, new(nameof(CurrentOperation))); } }
     public string OverallStatusLabel => OverallState switch { 3 => "All systems operational", 2 => "Partially available", 1 => "Attention required", _ => "All services stopped" };
-    public string OverallCaption => OverallState switch { 3 => "Both access paths are ready", 2 => "One access path needs attention", 1 => "Services are currently unavailable", _ => "Start services when you are ready" };
+    public string OverallCaption => OverallState switch { 3 => "Requested services are ready", 2 => "Some requested services need attention", 1 => "Services are currently unavailable", _ => "Start services when you are ready" };
     public System.Windows.Media.Brush OverallStatusBrush => OverallState switch
     {
         3 => System.Windows.Media.Brushes.SeaGreen,
@@ -67,12 +69,16 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
         get
         {
             if (Components.All(x => x.Status.ProcessState == ComponentProcessState.Stopped)) return 0;
+            var requested = Components.Where(x => IsDesiredRunning(x.Status.Component)).ToArray();
             var healthy = Components.Count(x => x.Status.ServiceState is ComponentServiceState.Healthy or ComponentServiceState.Connected);
-            return healthy == 4 ? 3 : healthy > 0 ? 2 : 1;
+            return requested.Length > 0 && requested.All(x => x.IsHealthy) ? 3 : healthy > 0 ? 2 : 1;
         }
     }
 
     public void SubmitStartAll() => Observe(RequestStartAllAsync());
+    public void SubmitStartConfigured() => Observe(RequestAsync(LifecycleOperation.StartConfigured, null, token => StartRequestedAsync(StartupComponents(_settings.StartRemoteMcp), token)));
+    public void SubmitStart(ManagedComponent component) => Observe(RequestAsync(LifecycleOperation.StartComponent, component, token => StartRequestedAsync(StartOrder(component), token)));
+    public void SubmitStop(ManagedComponent component) => Observe(RequestAsync(LifecycleOperation.StopComponent, component, token => StopComponentCoreAsync(component, token)));
     public void SubmitStopAll() => Observe(RequestStopAllAsync());
     public void SubmitRestartAll() => Observe(RequestRestartAllAsync());
     public void SubmitRestart(ManagedComponent component) => Observe(RequestRestartAsync(component));
@@ -89,7 +95,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
         {
             PublishOperation(Describe(operation, component));
             _controller.Write($"Lifecycle {operation}{(component is null ? "" : $" ({component})")} started");
-            var result = await action(token).ConfigureAwait(false);
+            var result = (await action(token).ConfigureAwait(false)) with { Operation = operation, Component = component };
             _controller.Write($"Lifecycle {operation}{(component is null ? "" : $" ({component})")} {(result.Succeeded ? "completed" : "failed")}: {result.Message}");
             PublishOperation("Idle", result.Succeeded ? null : result.Message);
             Refresh();
@@ -99,13 +105,56 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 
     private async Task<LifecycleResult> StartAllCoreAsync(CancellationToken token)
     {
-        SetDesiredRunning(Enum.GetValues<ManagedComponent>());
+        return await StartRequestedAsync([ManagedComponent.Mobile, ManagedComponent.DevCodex, ManagedComponent.Frpc, ManagedComponent.Tunnel], token).ConfigureAwait(false);
+    }
+
+    internal static ManagedComponent[] StartupComponents(bool remoteMcp) => remoteMcp
+        ? [ManagedComponent.Mobile, ManagedComponent.DevCodex, ManagedComponent.Frpc, ManagedComponent.Tunnel]
+        : [ManagedComponent.Mobile, ManagedComponent.DevCodex, ManagedComponent.Frpc];
+    internal static ManagedComponent[] StartOrder(ManagedComponent component) => component switch
+    {
+        ManagedComponent.Tunnel => [ManagedComponent.DevCodex, ManagedComponent.Tunnel],
+        ManagedComponent.Frpc => [ManagedComponent.Mobile, ManagedComponent.Frpc],
+        _ => [component],
+    };
+    internal static ManagedComponent[] StopOrder(ManagedComponent component) => component switch
+    {
+        ManagedComponent.DevCodex => [ManagedComponent.Tunnel, ManagedComponent.DevCodex],
+        ManagedComponent.Mobile => [ManagedComponent.Frpc, ManagedComponent.Mobile],
+        _ => [component],
+    };
+    private ProcessComponentAdapter Adapter(ManagedComponent component) => Components.Single(x => x.Status.Component == component);
+    private async Task<LifecycleResult> StartRequestedAsync(IEnumerable<ManagedComponent> components, CancellationToken token)
+    {
+        var requested = components.ToArray();
+        foreach (var component in requested) SetComponentDesiredRunning(component);
         var errors = new List<string>();
-        if (!await StartChainAsync(_dev, _tunnel, token).ConfigureAwait(false)) errors.Add("ChatGPT access path did not start.");
-        if (!await StartChainAsync(_mobile, _frpc, token).ConfigureAwait(false)) errors.Add("Remote Codex path did not start.");
+        foreach (var component in requested)
+        {
+            if (StartOrder(component).Any(dependency => dependency != component && !Adapter(dependency).IsHealthy))
+            { errors.Add($"{component} dependency is not ready."); continue; }
+            var started = await Adapter(component).StartAsync(token).ConfigureAwait(false);
+            if (!started.Succeeded) errors.Add(started.Message);
+        }
         return errors.Count == 0
-            ? LifecycleResult.Success(LifecycleOperation.StartAll, null, "All service paths are ready.")
+            ? LifecycleResult.Success(LifecycleOperation.StartAll, null, "Requested services are ready.")
             : LifecycleResult.Failure(LifecycleOperation.StartAll, null, string.Join(" ", errors));
+    }
+
+    private async Task<LifecycleResult> StopComponentCoreAsync(ManagedComponent component, CancellationToken token)
+    {
+        foreach (var target in StopOrder(component))
+        {
+            var desired = IsDesiredRunning(target);
+            lock (_desiredSync) _desiredRunning.Remove(target);
+            var result = await Adapter(target).StopAsync(token).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                if (desired) SetComponentDesiredRunning(target);
+                return LifecycleResult.Failure(LifecycleOperation.StopComponent, component, result.Message);
+            }
+        }
+        return LifecycleResult.Success(LifecycleOperation.StopComponent, component, $"{component} stopped.");
     }
 
     private async Task<LifecycleResult> StopAllCoreAsync(CancellationToken token)
@@ -137,11 +186,15 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 
     private async Task<LifecycleResult> RestartAllCoreAsync(CancellationToken token)
     {
-        return await LifecycleRestart.RunAsync(StopAllCoreAsync, StartAllCoreAsync, token).ConfigureAwait(false);
+        ManagedComponent[] desired;
+        lock (_desiredSync) desired = StartupComponents(true).Where(_desiredRunning.Contains).ToArray();
+        return await LifecycleRestart.RunAsync(StopAllCoreAsync, token => StartRequestedAsync(desired, token), token).ConfigureAwait(false);
     }
 
     private async Task<LifecycleResult> RestartComponentCoreAsync(ManagedComponent component, CancellationToken token)
     {
+        if (StartOrder(component).Any(dependency => dependency != component && !Adapter(dependency).IsHealthy))
+            return await StartRequestedAsync(StartOrder(component), token).ConfigureAwait(false);
         SetComponentDesiredRunning(component);
         return component switch
         {
@@ -151,14 +204,6 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
             ManagedComponent.Frpc => await RestartSingleAsync(component, _frpc, token).ConfigureAwait(false),
             _ => LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, "Unknown component."),
         };
-    }
-
-    private static async Task<bool> StartChainAsync(ProcessComponentAdapter first, ProcessComponentAdapter second, CancellationToken token)
-    {
-        var firstResult = await first.StartAsync(token).ConfigureAwait(false);
-        if (!firstResult.Succeeded) return false;
-        var secondResult = await second.StartAsync(token).ConfigureAwait(false);
-        return secondResult.Succeeded;
     }
 
     private static async Task<LifecycleResult> RestartSingleAsync(ManagedComponent component, ProcessComponentAdapter adapter, CancellationToken token)
@@ -171,7 +216,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
             : LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, started.Message);
     }
 
-    private static async Task<LifecycleResult> RestartPrimaryAsync(ManagedComponent component, ProcessComponentAdapter dependent, ProcessComponentAdapter primary, CancellationToken token)
+    private async Task<LifecycleResult> RestartPrimaryAsync(ManagedComponent component, ProcessComponentAdapter dependent, ProcessComponentAdapter primary, CancellationToken token)
     {
         var restartDependent = dependent.HasManagedProcess;
         if (restartDependent)
@@ -184,6 +229,9 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
         if (!primaryStopped.Succeeded) return LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, primaryStopped.Message);
         var primaryStarted = await primary.StartAsync(token).ConfigureAwait(false);
         if (!primaryStarted.Succeeded) return LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, primaryStarted.Message);
+
+        if (!IsDesiredRunning(dependent.Status.Component))
+            return LifecycleResult.Success(LifecycleOperation.RestartComponent, component, $"{component} restarted.");
 
         await dependent.CheckHealthAsync(token).ConfigureAwait(false);
         if (!restartDependent && dependent.IsExternalProcess && dependent.IsHealthy)
@@ -264,8 +312,6 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
         lock (_desiredSync)
         {
             _desiredRunning.Add(component);
-            if (component == ManagedComponent.DevCodex) _desiredRunning.Add(ManagedComponent.Tunnel);
-            if (component == ManagedComponent.Mobile) _desiredRunning.Add(ManagedComponent.Frpc);
         }
     }
 

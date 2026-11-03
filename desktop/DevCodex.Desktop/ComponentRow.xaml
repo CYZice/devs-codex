@@ -5,21 +5,22 @@
              MinHeight="62">
     <Grid DataContext="{Binding Component, ElementName=RootControl}">
         <Grid.ColumnDefinitions><ColumnDefinition Width="42" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
         <Border Width="34" Height="34" CornerRadius="9" Background="#F2F3F5" VerticalAlignment="Center">
             <TextBlock Text="{Binding Glyph}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource PrimaryText}" />
         </Border>
-        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,16,0">
-            <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" />
-            <TextBlock Text="{Binding ProcessLabel}" Margin="0,3,0,0" FontSize="11.5" Foreground="{StaticResource SecondaryText}" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,8,0">
+            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Content="↻" Style="{StaticResource SecondaryButton}" FontSize="16" Padding="8,2" Margin="0,0,9,0" Click="Restart_Click" ToolTip="Restart component" AutomationProperties.Name="Restart component" IsEnabled="{Binding DataContext.LifecycleEnabled, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
-            <Border VerticalAlignment="Center" CornerRadius="12" Background="#F5F5F6" Padding="10,5">
-            <StackPanel Orientation="Horizontal">
-                <Ellipse Width="7" Height="7" Fill="{Binding StatusBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
-                <TextBlock Text="{Binding ServiceLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding StatusBrush}" />
-            </StackPanel>
-            </Border>
+            <Button Content="&#xE768;" Style="{StaticResource IconButton}" Width="28" Height="28" FontFamily="Segoe MDL2 Assets" FontSize="12" Margin="0,0,3,0" Click="Start_Click" ToolTip="Start component" AutomationProperties.Name="Start component" IsEnabled="{Binding DataContext.LifecycleEnabled, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
+            <Button Content="&#xE71A;" Style="{StaticResource IconButton}" Width="28" Height="28" FontFamily="Segoe MDL2 Assets" FontSize="12" Margin="0,0,3,0" Click="Stop_Click" ToolTip="Stop component" AutomationProperties.Name="Stop component" IsEnabled="{Binding DataContext.LifecycleEnabled, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
+            <Button Content="&#xE72C;" Style="{StaticResource IconButton}" Width="28" Height="28" FontFamily="Segoe MDL2 Assets" FontSize="12" Click="Restart_Click" ToolTip="Restart component" AutomationProperties.Name="Restart component" IsEnabled="{Binding DataContext.LifecycleEnabled, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
+        </StackPanel>
+        <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="8,4,0,0">
+            <Ellipse Width="6" Height="6" Fill="{Binding StatusBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding ServiceLabel}" FontSize="11" Foreground="{Binding StatusBrush}" />
+            <TextBlock Text="{Binding ProcessLabel}" FontSize="11" Foreground="{StaticResource SecondaryText}" Margin="10,0,0,0" />
         </StackPanel>
     </Grid>
 </UserControl>

@@ -28,6 +28,7 @@
                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <StackPanel><TextBlock Text="Secure MCP Tunnel" FontSize="14" FontWeight="SemiBold" /><TextBlock Text="ChatGPT access" FontSize="11" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" /></StackPanel>
                         <StackPanel Grid.Column="1">
+                            <CheckBox x:Name="StartRemoteMcp" Content="Start MCP tunnel with Desktop" Margin="0,0,0,12" />
                             <TextBlock Text="Tunnel ID" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="TunnelId" Margin="0,7,0,12" />
                             <TextBlock Text="Runtime API Key" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><local:SecretField x:Name="TunnelApiKey" Margin="0,7,0,0" />
                             <TextBlock Text="Use the eye button to inspect the saved key · Local target 127.0.0.1:7676 · TTL 24h" FontSize="10.5" Foreground="#A1A1AA" Margin="0,7,0,0" TextWrapping="Wrap" />

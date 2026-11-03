@@ -46,6 +46,7 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#E8E9EC" /><Setter Property="Foreground" Value="{StaticResource PrimaryText}" /></Trigger>
                             <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#DCDDE1" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.35" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>

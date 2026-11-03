@@ -36,6 +36,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         FrpToken.Value = _frpc.Token;
         RemotePort.Text = _frpc.RemotePort.ToString();
         StartWithWindows.IsChecked = _settings.StartWithWindows;
+        StartRemoteMcp.IsChecked = _settings.StartRemoteMcp;
         ManagedRoot.Text = _settings.ManagedRoot;
         NodePath.Text = _settings.NodeExecutable;
         CodexPath.Text = _settings.CodexExecutable;
@@ -54,6 +55,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         try
         {
             _settings.StartWithWindows = StartWithWindows.IsChecked == true;
+            _settings.StartRemoteMcp = StartRemoteMcp.IsChecked == true;
             _settings.ManagedRoot = ManagedRoot.Text.Trim();
             _settings.NodeExecutable = NodePath.Text.Trim();
             _settings.CodexExecutable = CodexPath.Text.Trim();

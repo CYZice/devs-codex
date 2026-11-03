@@ -18,6 +18,8 @@ public partial class MainWindow : Window
     private void StopAll_Click(object sender, RoutedEventArgs e) => _supervisor.SubmitStopAll();
     private void RestartAll_Click(object sender, RoutedEventArgs e) => _supervisor.SubmitRestartAll();
     private void ComponentRestart_Click(object? sender, ComponentStatus component) => _supervisor.SubmitRestart(component.Component);
+    private void ComponentStart_Click(object? sender, ComponentStatus component) => _supervisor.SubmitStart(component.Component);
+    private void ComponentStop_Click(object? sender, ComponentStatus component) => _supervisor.SubmitStop(component.Component);
     private void Logs_Click(object sender, RoutedEventArgs e) => new LogsWindow(_logs) { Owner = this }.Show();
     private void Overview_Click(object sender, RoutedEventArgs e) => ShowOverviewPage();
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettingsPage();

@@ -77,13 +77,13 @@
                     <Border Height="250" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
                         <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                             <StackPanel><TextBlock Text="ChatGPT access" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" /><TextBlock Text="Secure MCP path into local workspaces" FontSize="11.5" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,16" /></StackPanel>
-                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding DevCodex}" RestartRequested="ComponentRestart_Click" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Tunnel}" RestartRequested="ComponentRestart_Click" /></StackPanel>
+                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding DevCodex}" StartRequested="ComponentStart_Click" StopRequested="ComponentStop_Click" RestartRequested="ComponentRestart_Click" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Tunnel}" StartRequested="ComponentStart_Click" StopRequested="ComponentStop_Click" RestartRequested="ComponentRestart_Click" /></StackPanel>
                         </Grid>
                     </Border>
                     <Border Grid.Column="2" Height="250" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
                         <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                             <StackPanel><TextBlock Text="Remote Codex" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource PrimaryText}" /><TextBlock Text="Mobile app path through the FRP relay" FontSize="11.5" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,16" /></StackPanel>
-                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding Mobile}" RestartRequested="ComponentRestart_Click" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Frpc}" RestartRequested="ComponentRestart_Click" /></StackPanel>
+                            <StackPanel Grid.Row="1"><local:ComponentRow Component="{Binding Mobile}" StartRequested="ComponentStart_Click" StopRequested="ComponentStop_Click" RestartRequested="ComponentRestart_Click" /><Border Height="1" Background="#ECEDEF" Margin="42,4,0,4" /><local:ComponentRow Component="{Binding Frpc}" StartRequested="ComponentStart_Click" StopRequested="ComponentStop_Click" RestartRequested="ComponentRestart_Click" /></StackPanel>
                         </Grid>
                     </Border>
                 </Grid>
@@ -94,9 +94,9 @@
                         <StackPanel Orientation="Horizontal"><TextBlock Text="●" FontSize="9" Foreground="{Binding OverallStatusBrush}" VerticalAlignment="Center" Margin="0,0,9,0" /><TextBlock Text="Last error" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource SecondaryText}" /><TextBlock Text="{Binding LastError, TargetNullValue=None}" FontSize="11.5" Margin="10,0,0,0" Foreground="{StaticResource PrimaryText}" TextTrimming="CharacterEllipsis" /></StackPanel>
                     </Border>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" IsEnabled="{Binding LifecycleEnabled}">
-                        <Button Style="{StaticResource SecondaryButton}" Content="▶" FontSize="15" Padding="9,3" ToolTip="Start all" AutomationProperties.Name="Start all" Click="StartAll_Click" Margin="0,0,8,0" />
-                        <Button Style="{StaticResource SecondaryButton}" Content="■" FontSize="13" Padding="9,3" ToolTip="Stop all" AutomationProperties.Name="Stop all" Click="StopAll_Click" Margin="0,0,8,0" />
-                        <Button Style="{StaticResource PrimaryButton}" Content="↻" FontSize="16" Padding="9,2" ToolTip="Restart all" AutomationProperties.Name="Restart all" Click="RestartAll_Click" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="14" ToolTip="Start all" AutomationProperties.Name="Start all" Click="StartAll_Click" Margin="0,0,8,0" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE71A;" FontFamily="Segoe MDL2 Assets" FontSize="14" ToolTip="Stop all" AutomationProperties.Name="Stop all" Click="StopAll_Click" Margin="0,0,8,0" />
+                        <Button Style="{StaticResource PrimaryButton}" Content="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="14" MinWidth="36" Width="36" Height="32" Padding="0" ToolTip="Restart all" AutomationProperties.Name="Restart all" Click="RestartAll_Click" />
                     </StackPanel>
                 </Grid>
             </Grid>

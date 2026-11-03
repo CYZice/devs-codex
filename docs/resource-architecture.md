@@ -1,8 +1,8 @@
 # DevCodex 资源与架构精简设计
 
-状态：轻量模式第一版已在源码实现并完成隔离验证，当前安装版尚未切换；Node 合并仍为候选方案。依据：2026-10-11 的源码、Windows 本机部署包、进程采样、只读数据库查询、缓存测试和实际浏览器窗口验证。
+状态：轻量模式和共享 Codex provider 已在源码实现，当前运行的安装版尚未切换；Node 合并仍为候选方案。2026-11-03 的改造加入 MCP 隧道按需启动、组件单独停止和默认共享 provider。早期资源采样与缓存分析记录于下文。
 
-第一版实现见 [lightweight-mode.md](lightweight-mode.md)。Desktop 与 Pocket 的变更已分别合入当前分支；保留四组件监督、Pi、本机工具及现有授权。托盘新增独立窗口打开/释放，页面保存确认后才关闭所属 HWND；缓存加入容量/闲置回收，全文搜索索引闲置 5 分钟释放，隐藏页面减少实时状态处理，托盘接收轻量通知。此版本不自动关闭页面，不合并 Node，不停用任何后台组件。
+当前行为见 [lightweight-mode.md](lightweight-mode.md)。保留四组件监督、Pi、本机工具及现有授权。Desktop 默认不启动远程 MCP 隧道；需要时手动开启，各组件可单独停止。托盘保留独立窗口打开/释放，页面保存确认后才关闭所属 HWND；Pocket 已有的缓存预算、闲置回收、隐藏页面处理与通知机制继续使用。
 
 验证覆盖真实 Chrome 窗口关闭、其他窗口保留、存储失败阻止关闭、草稿/路由/消息锚点恢复、关闭后的模拟审批与完成通知、隐藏事件恢复及实际搜索索引闲置回收。模型执行与上传/录音等完整端到端场景仍应按伴随仓库的手工测试核实；隔离验证使用模拟 Codex，不修改真实对话。安装包位于 `releases/lightweight-20261011/`，当前运行服务因存在活跃任务未重启或替换。
 
@@ -15,6 +15,28 @@
 用户已明确：DevSpace 必须直接执行工具并返回结果。基础工具调用不能通过 `thread/start` / `turn/start` 让另一个模型决定怎样操作。最新决定是保留现有 Pi 工具链：当前稳定性优先，尚未证明的有限资源收益不足以支持工具替换。Codex 直接执行能力的验证结果仅保留为技术依据，不列入实施计划。
 
 合并 Node 是部署整合，不能代替缓存回收。先处理可确认的资源保留与界面生命周期，再评估入口合并，每一步都保持可运行。
+
+## 共享 provider 与第二套 App Server 的实际来源
+
+DevSpace 的 `codex_dispatch` 原本就通过 HTTP bridge 使用 Mobile 后端。本次将
+`devspace agents run codex` 的默认 provider 也接入同一后端，每个代理使用独立
+thread，保留 workspace、模型、推理强度和写权限。Mobile 不可用时直接报告错误。
+只有显式设置 `DEVSPACE_STANDALONE_CODEX_PROVIDER=1` 才启动独立 App Server。
+
+`LocalAgentRuntimePool` 是按任务管理 provider 资源的进程内类，不会因为支持
+Claude、OpenCode、Pi、ACP 就同时启动它们。默认 Codex 客户端闲置两分钟后释放；
+daemon 没有任务、连接和温热 runtime 后再闲置约 30 秒退出。清理客户端不会停止
+Mobile 或删除对话。
+
+本机额外的 Codex 进程链归属于 `tunnel-client → cmd → Node → Codex app-server`，
+来源是隧道程序内置的 Codex 助手。当前二进制没有公开禁用它的启动参数。新版
+Desktop 默认关闭 MCP 隧道，手动启动时这套内置助手仍可能出现。FRPC 是另一条
+Mobile 远程访问链，不能把两种隧道混为一谈。
+
+真实共享 provider 调用返回 `DEVSPACE_SHARED_RUNTIME_OK`，耗时 12,684 ms，前后
+Codex PID 相同，没有新增 App Server。完整请求和进程记录在
+`releases/shared-runtime-verification/`；当前活跃 Desktop 未替换，尚未测量安装版
+切换后的内存差值。
 
 ## Pi 为什么存在
 

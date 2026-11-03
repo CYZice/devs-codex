@@ -10,6 +10,9 @@ public enum ManagedComponent
 
 public enum LifecycleOperation
 {
+    StartConfigured,
+    StartComponent,
+    StopComponent,
     StartAll,
     StopAll,
     RestartAll,

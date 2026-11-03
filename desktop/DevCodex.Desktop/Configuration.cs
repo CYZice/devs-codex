@@ -22,6 +22,7 @@ public sealed class DesktopSettings
     public string FrpcConfig { get; set; } = AppDiscovery.FindFrpcConfig();
     public string LogDirectory { get; set; } = AppDiscovery.FindLogDirectory();
     public bool StartWithWindows { get; set; }
+    public bool StartRemoteMcp { get; set; }
 }
 
 public static class SystemProxyResolver

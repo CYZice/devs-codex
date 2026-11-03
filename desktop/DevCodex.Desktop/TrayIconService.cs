@@ -48,6 +48,10 @@ public sealed class TrayIconService : IDisposable
             menu.Items.Add("□  Release Pocket (keep background)", null, (_, _) => _ = _pocket.ReleaseAsync());
         }
         menu.Items.Add(new Forms.ToolStripSeparator());
+        var mcp = new Forms.ToolStripMenuItem("MCP tunnel");
+        AddLifecycleItem(mcp.DropDownItems, "▶  Start", () => _supervisor.SubmitStart(ManagedComponent.Tunnel));
+        AddLifecycleItem(mcp.DropDownItems, "■  Stop", () => _supervisor.SubmitStop(ManagedComponent.Tunnel));
+        menu.Items.Add(mcp);
         AddLifecycleItem(menu.Items, "▶  Start All", _supervisor.SubmitStartAll);
         AddLifecycleItem(menu.Items, "■  Stop All", _supervisor.SubmitStopAll);
         AddLifecycleItem(menu.Items, "↻  Restart All", _supervisor.SubmitRestartAll);

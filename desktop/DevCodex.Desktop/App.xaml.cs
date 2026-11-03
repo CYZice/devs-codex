@@ -47,15 +47,15 @@ public partial class App : System.Windows.Application
         _tray = new TrayIconService(window, _supervisor, logs, ExitAsync, _pocket);
         _pocket?.Start();
         window.Show();
-        WatchForActivation(window, _supervisor, _activationCancellation.Token);
+        WatchForActivation(window, _activationCancellation.Token);
         if (uiOnly) await _supervisor.ObserveAllAsync();
         else if (lifecycleSmokeTest) await RunLifecycleSmokeTestAsync(_supervisor, logs);
-        else _supervisor.SubmitStartAll();
+        else _supervisor.SubmitStartConfigured();
         if (uiSmokeTest) await RunUiSmokeTestAsync(window, settingsStore, backendConfig, logs);
         if (snapshotArgument is not null) await SaveUiSnapshotAsync(window, snapshotArgument["--ui-snapshot=".Length..]);
     }
 
-    private void WatchForActivation(MainWindow window, ProcessSupervisor supervisor, CancellationToken token)
+    private void WatchForActivation(MainWindow window, CancellationToken token)
     {
         var activationEvent = _activationEvent!;
         _activationWatcher = Task.Run(() =>
@@ -66,7 +66,6 @@ public partial class App : System.Windows.Application
                 UiThread.Post(() =>
                 {
                     window.ShowAndActivate();
-                    supervisor.SubmitStartAll();
                 });
             }
         }, CancellationToken.None);

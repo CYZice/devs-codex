@@ -7,6 +7,26 @@ namespace DevCodex.Desktop.Tests;
 public sealed class LifecycleSchedulerTests
 {
     [Fact]
+    public void Default_startup_keeps_mcp_tunnel_off_and_mobile_relay_available()
+    {
+        Assert.False(new DesktopSettings().StartRemoteMcp);
+        var startup = ProcessSupervisor.StartupComponents(false);
+        Assert.DoesNotContain(ManagedComponent.Tunnel, startup);
+        Assert.Contains(ManagedComponent.Mobile, startup);
+        Assert.Contains(ManagedComponent.Frpc, startup);
+        Assert.Contains(ManagedComponent.Tunnel, ProcessSupervisor.StartupComponents(true));
+    }
+
+    [Fact]
+    public void Stopping_mcp_preserves_mobile_and_stopping_a_backend_stops_its_tunnel_first()
+    {
+        Assert.Equal(new[] { ManagedComponent.Tunnel }, ProcessSupervisor.StopOrder(ManagedComponent.Tunnel));
+        Assert.Equal(new[] { ManagedComponent.Tunnel, ManagedComponent.DevCodex }, ProcessSupervisor.StopOrder(ManagedComponent.DevCodex));
+        Assert.Equal(new[] { ManagedComponent.Frpc, ManagedComponent.Mobile }, ProcessSupervisor.StopOrder(ManagedComponent.Mobile));
+        Assert.Equal(new[] { ManagedComponent.DevCodex, ManagedComponent.Tunnel }, ProcessSupervisor.StartOrder(ManagedComponent.Tunnel));
+    }
+
+    [Fact]
     public async Task Rejects_a_second_request_while_an_operation_is_running()
     {
         using var scheduler = new LifecycleScheduler();
