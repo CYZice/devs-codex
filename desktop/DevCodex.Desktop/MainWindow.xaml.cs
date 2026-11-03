@@ -6,6 +6,13 @@ namespace DevCodex.Desktop;
 
 public partial class MainWindow : Window
 {
+    public string BuildLabel { get; } = BuildVersionLabel();
+    private static string BuildVersionLabel()
+    {
+        var version = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(MainWindow).Assembly)?.InformationalVersion ?? "local";
+        var revision = version.Split('+').Last();
+        return $"Build {revision[..Math.Min(7, revision.Length)]}";
+    }
     private readonly ProcessSupervisor _supervisor; private readonly SettingsStore _settingsStore; private readonly BackendConfigService _backendConfig; private readonly LogManager _logs; private bool _allowClose; private SettingsView? _settingsView;
     public MainWindow(ProcessSupervisor supervisor, SettingsStore settingsStore, BackendConfigService backendConfig, LogManager logs)
     {

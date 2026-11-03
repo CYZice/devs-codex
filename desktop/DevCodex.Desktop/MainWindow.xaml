@@ -55,6 +55,7 @@
                             <TextBlock Text="Local supervisor" FontSize="11.5" Foreground="{StaticResource SecondaryText}" />
                         </StackPanel>
                         <TextBlock Text="Windows 11 · x64" FontSize="10.5" Foreground="#A1A1AA" Margin="15,4,0,0" />
+                        <TextBlock Text="{Binding BuildLabel, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" FontSize="10.5" Foreground="{StaticResource SecondaryText}" Margin="15,4,0,0" />
                     </StackPanel>
                 </Grid>
             </Border>
