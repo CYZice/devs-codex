@@ -62,6 +62,33 @@ public sealed class LifecycleScheduler : IDisposable
     public void Dispose() => _gate.Dispose();
 }
 
+internal static class LifecycleRestart
+{
+    public static async Task<LifecycleResult> RunAsync(
+        Func<CancellationToken, Task<LifecycleResult>> stopAll,
+        Func<CancellationToken, Task<LifecycleResult>> startAll,
+        CancellationToken cancellationToken)
+    {
+        var stopped = await stopAll(cancellationToken).ConfigureAwait(false);
+        if (stopped.Succeeded)
+        {
+            var started = await startAll(cancellationToken).ConfigureAwait(false);
+            return started.Succeeded
+                ? LifecycleResult.Success(LifecycleOperation.RestartAll, null, "All service paths were restarted.")
+                : LifecycleResult.Failure(LifecycleOperation.RestartAll, null, started.Message);
+        }
+
+        var restored = await startAll(cancellationToken).ConfigureAwait(false);
+        var recovery = restored.Succeeded
+            ? "All service paths were restored to their running state."
+            : $"Service restoration also failed: {restored.Message}";
+        return LifecycleResult.Failure(
+            LifecycleOperation.RestartAll,
+            null,
+            $"Restart stopped before completion: {stopped.Message} {recovery}");
+    }
+}
+
 public sealed record RecoveryDecision(bool ShouldRecover, int Attempt)
 {
     public static readonly RecoveryDecision None = new(false, 0);

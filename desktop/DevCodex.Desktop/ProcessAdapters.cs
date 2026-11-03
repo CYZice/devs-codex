@@ -143,7 +143,7 @@ public abstract class ProcessComponentAdapter
             if (Process is not { HasExited: false } process)
             {
                 var externalHealthy = await ProbeAsync(cancellationToken).ConfigureAwait(false);
-                if (externalHealthy || IsExternalProcess)
+                if (externalHealthy)
                 {
                     const string message = "An external process was detected and will not be terminated.";
                     Publish(ComponentProcessState.External, externalHealthy, message);
@@ -151,6 +151,10 @@ public abstract class ProcessComponentAdapter
                     return ComponentOperationResult.Failure(message);
                 }
 
+                // IsExternalProcess can be stale after an externally-owned process exits.
+                // An explicit restart has just re-probed the component, so clear that
+                // stale ownership marker and let StartAsync launch a replacement.
+                IsExternalProcess = false;
                 _registry.Remove(Status.Component);
                 Publish(ComponentProcessState.Stopped, null, null);
                 return ComponentOperationResult.Success($"{Status.Name} is already stopped.");

@@ -110,6 +110,19 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 
     private async Task<LifecycleResult> StopAllCoreAsync(CancellationToken token)
     {
+        await Task.WhenAll(Components.Select(component => component.CheckHealthAsync(token))).ConfigureAwait(false);
+        var externalProcesses = Components
+            .Where(component => component.IsExternalProcess && component.IsHealthy)
+            .Select(component => component.Status.Name)
+            .ToArray();
+        if (externalProcesses.Length > 0)
+        {
+            return LifecycleResult.Failure(
+                LifecycleOperation.StopAll,
+                null,
+                $"Stop was not started because these healthy external processes cannot be managed: {string.Join(", ", externalProcesses)}.");
+        }
+
         SetDesiredRunning([]);
         var failures = new List<string>();
         foreach (var component in new ProcessComponentAdapter[] { _tunnel, _dev, _frpc, _mobile })
@@ -124,12 +137,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 
     private async Task<LifecycleResult> RestartAllCoreAsync(CancellationToken token)
     {
-        var stopped = await StopAllCoreAsync(token).ConfigureAwait(false);
-        if (!stopped.Succeeded) return LifecycleResult.Failure(LifecycleOperation.RestartAll, null, $"Restart was not started because stop failed. {stopped.Message}");
-        var started = await StartAllCoreAsync(token).ConfigureAwait(false);
-        return started.Succeeded
-            ? LifecycleResult.Success(LifecycleOperation.RestartAll, null, "All service paths were restarted.")
-            : LifecycleResult.Failure(LifecycleOperation.RestartAll, null, started.Message);
+        return await LifecycleRestart.RunAsync(StopAllCoreAsync, StartAllCoreAsync, token).ConfigureAwait(false);
     }
 
     private async Task<LifecycleResult> RestartComponentCoreAsync(ManagedComponent component, CancellationToken token)
@@ -200,7 +208,10 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
                 await RecoverIfNeededAsync(_dev, ManagedComponent.DevCodex, _shutdown.Token).ConfigureAwait(false);
                 if (_dev.IsHealthy) await RecoverIfNeededAsync(_tunnel, ManagedComponent.Tunnel, _shutdown.Token).ConfigureAwait(false);
                 await RecoverIfNeededAsync(_mobile, ManagedComponent.Mobile, _shutdown.Token).ConfigureAwait(false);
-                if (_mobile.IsHealthy) await RecoverIfNeededAsync(_frpc, ManagedComponent.Frpc, _shutdown.Token).ConfigureAwait(false);
+                // FRPC is an independent process with its own desired-running state.
+                // Do not gate its recovery on Mobile's last probe: a transient Mobile
+                // failure must not leave a dead tunnel unrecovered indefinitely.
+                await RecoverIfNeededAsync(_frpc, ManagedComponent.Frpc, _shutdown.Token).ConfigureAwait(false);
                 Refresh();
             }
         }

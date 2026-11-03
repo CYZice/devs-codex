@@ -41,6 +41,38 @@ public sealed class LifecycleSchedulerTests
     }
 
     [Fact]
+    public async Task Restart_all_restores_services_when_stopping_hits_a_conflict()
+    {
+        var startCalls = 0;
+        var result = await LifecycleRestart.RunAsync(
+            _ => Task.FromResult(LifecycleResult.Failure(LifecycleOperation.StopAll, null, "FRPC is external.")),
+            _ =>
+            {
+                startCalls++;
+                return Task.FromResult(LifecycleResult.Success(LifecycleOperation.StartAll, null, "Restored."));
+            },
+            CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("FRPC is external.", result.Message);
+        Assert.Contains("All service paths were restored", result.Message);
+        Assert.Equal(1, startCalls);
+    }
+
+    [Fact]
+    public async Task Restart_all_reports_when_recovery_after_a_stop_conflict_also_fails()
+    {
+        var result = await LifecycleRestart.RunAsync(
+            _ => Task.FromResult(LifecycleResult.Failure(LifecycleOperation.StopAll, null, "FRPC is external.")),
+            _ => Task.FromResult(LifecycleResult.Failure(LifecycleOperation.StartAll, null, "DevCodex would not start.")),
+            CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("FRPC is external.", result.Message);
+        Assert.Contains("Service restoration also failed: DevCodex would not start.", result.Message);
+    }
+
+    [Fact]
     public void Recovery_requires_consecutive_failures_and_respects_backoff()
     {
         var tracker = new ComponentRecoveryTracker(3, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30));
