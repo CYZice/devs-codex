@@ -38,11 +38,18 @@ npx @waishnav/devspace config set publicBaseUrl https://devspace.example.com
 | `DEVSPACE_OAUTH_OWNER_TOKEN` | Owner password for OAuth approval. Must be at least 16 characters. |
 | `DEVSPACE_WORKTREE_ROOT` | Directory for managed Git worktrees. Defaults to `~/.devspace/worktrees`. |
 | `DEVSPACE_STATE_DIR` | Directory for SQLite state. Defaults to `~/.local/share/devspace`. |
-| `DEVSPACE_CODEX_MOBILE_URL` | Loopback Codex Mobile origin used by the Codex bridge. Defaults to `http://127.0.0.1:5900`. Non-loopback URLs are rejected. |
+| `DEVSPACE_CODEX_MOBILE_URL` | Loopback Codex Mobile origin used by the Codex bridge and default Codex subagent provider. Defaults to `http://127.0.0.1:5900`. Non-loopback URLs are rejected. |
+| `DEVSPACE_STANDALONE_CODEX_PROVIDER` | Set to `1` to explicitly give Codex subagents their own `codex app-server`. Default: reuse Mobile's existing App Server. `CODEX_COMMAND` applies only to the standalone provider. |
 
 The Codex bridge requires Codex Mobile to be running. DevSpace does not start a
 fallback Codex App Server when the bridge is unavailable, so workspace tools
 remain usable without accidentally creating a second App Server process.
+
+Codex subagents use independent threads on the same Mobile backend, preserving
+their model, reasoning effort, workspace and write permissions. The local agent
+daemon is created on demand. Its idle cleanup releases only the DevSpace client;
+it never shuts down Mobile's shared App Server. Other providers are started only
+when explicitly selected for an agent task.
 
 ## Native Artifact Download
 

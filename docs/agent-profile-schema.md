@@ -78,18 +78,22 @@ provider: copilot
 Unsupported or custom providers are rejected. DevSpace maps providers to their
 native integration:
 
-- `codex`: the host-installed `codex app-server` command
+- `codex`: Codex Mobile's existing App Server over loopback HTTP
 - `claude`: Claude Code SDK
 - `opencode`: OpenCode SDK
 - `pi`: the installed Pi coding-agent SDK, one in-process session per DevSpace agent
 - `cursor`: ACP
 - `copilot`: ACP
 
-Codex is resolved from the user's environment rather than bundled with
-DevSpace. Run `codex login` normally before using it; set `CODEX_COMMAND` when
-the executable is not on the normal PATH. OpenCode, Cursor, and Copilot
-runtimes are started and reused by the daemon internally, while Pi is embedded
-through its Node SDK.
+Start Codex Mobile before using the default Codex provider. It uses the same
+`DEVSPACE_CODEX_MOBILE_URL` as the MCP Codex bridge, defaulting to
+`http://127.0.0.1:5900`. Mobile owns the executable and login. An unavailable
+Mobile backend produces an error without starting another Codex process.
+
+For deliberately isolated execution, set `DEVSPACE_STANDALONE_CODEX_PROVIDER=1`.
+That provider resolves the host's `codex` command, or `CODEX_COMMAND`, and uses
+the host's login. OpenCode, Cursor, and Copilot runtimes are started and reused
+by the daemon internally, while Pi is embedded through its Node SDK.
 
 ### `model`
 
@@ -177,10 +181,16 @@ profile.
 
 DevSpace keeps provider sessions warm while they are active or recently used,
 but persists only the provider session id and durable agent metadata. Native
-sharing follows the provider boundary: Codex uses one app-server across agents,
+sharing follows the provider boundary: Codex agents have independent threads on
+Mobile's shared App Server and retain their configured permissions and model;
 OpenCode uses one server across sessions, ACP providers use one process across
 sessions, while Claude and Pi keep one warm runtime per DevSpace agent. There is
 one active turn per agent; different agents may run concurrently.
+
+The Mobile client is discarded after two idle minutes. Closing a client can
+interrupt only that client's exact active turn; it does not stop Mobile or
+unsubscribe another consumer's thread. Session identifiers remain available for
+`agents continue`. The explicit standalone provider owns its separate process.
 
 If the daemon restarts during a turn, persisted `starting` and `running` agents
 become `error` with a restart message. The next `agents continue <id>` request can

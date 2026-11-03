@@ -481,7 +481,7 @@ export function sandboxFor(writeMode: LocalAgentWriteMode | undefined): string {
   }
 }
 
-function sandboxPolicyFor(writeMode: LocalAgentWriteMode | undefined): Record<string, string> {
+export function sandboxPolicyFor(writeMode: LocalAgentWriteMode | undefined): Record<string, string> {
   switch (writeMode) {
     case "allowed": return { type: "workspaceWrite" };
     case "full_access": return { type: "dangerFullAccess" };

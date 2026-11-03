@@ -58,6 +58,17 @@ devspace agents daemon stop
 devspace agents daemon logs
 ```
 
+The default Codex provider connects to the already-running Codex Mobile backend.
+`LocalAgentRuntimePool` is a class inside the daemon, not another service. It
+creates provider resources only for requested tasks. A Mobile client expires
+after two idle minutes; once there are no active tasks, connected clients or
+warm runtimes, the daemon exits after another 30 seconds (plus its idle check
+interval). Cleanup preserves Mobile, its App Server and durable agent records.
+
+To use a separate Codex process deliberately, start the daemon with
+`DEVSPACE_STANDALONE_CODEX_PROVIDER=1`. This setting does not change the MCP
+`codex_dispatch` bridge or ordinary Pi file/shell tools.
+
 Agent commands accept `--json` when a machine-readable response is needed.
 Immediate failures are emitted as `{ ok: false, error: { code, message,
 retryable, ... } }`; successful `show`, `ls`, `run`, and `continue` output keeps

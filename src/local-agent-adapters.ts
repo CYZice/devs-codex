@@ -11,6 +11,7 @@ import {
   type ClaudeQueryFactory,
 } from "./local-agent-claude.js";
 import { CodexLocalAgentDriver } from "./local-agent-codex.js";
+import { CodexMobileAgentDriver } from "./local-agent-codex-mobile.js";
 import {
   OpencodeLocalAgentDriver,
   extractOpenCodeFinalResponse,
@@ -37,7 +38,7 @@ export function createLocalAgentDrivers(
   options: LocalAgentDriverOptions = {},
 ): LocalAgentDriver[] {
   return [
-    new CodexLocalAgentDriver(options.env),
+    createCodexDriver(options.env),
     new ClaudeLocalAgentDriver(options.claudeQueryFactory, options.env),
     new OpencodeLocalAgentDriver(options.opencodeFactory),
     new PiLocalAgentDriver(options.piSessionFactory),
@@ -51,7 +52,7 @@ export function createLocalAgentAdapter(
   options: LocalAgentDriverOptions = {},
 ): LocalAgentDriver {
   switch (provider) {
-    case "codex": return new CodexLocalAgentDriver(options.env);
+    case "codex": return createCodexDriver(options.env);
     case "claude": return new ClaudeLocalAgentDriver(options.claudeQueryFactory, options.env);
     case "opencode": return new OpencodeLocalAgentDriver(options.opencodeFactory);
     case "pi": return new PiLocalAgentDriver(options.piSessionFactory);
@@ -59,6 +60,12 @@ export function createLocalAgentAdapter(
     case "copilot":
       return new AcpLocalAgentDriver(provider, options.env);
   }
+}
+
+function createCodexDriver(env: NodeJS.ProcessEnv = process.env): LocalAgentDriver {
+  return env.DEVSPACE_STANDALONE_CODEX_PROVIDER === "1"
+    ? new CodexLocalAgentDriver(env)
+    : new CodexMobileAgentDriver(env);
 }
 
 export function extractLocalAgentResponseText(value: unknown): string {
