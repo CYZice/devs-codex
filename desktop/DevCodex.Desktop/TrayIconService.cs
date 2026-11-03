@@ -41,16 +41,16 @@ public sealed class TrayIconService : IDisposable
     {
         var menu = new Forms.ContextMenuStrip();
         menu.Opening += (_, _) => UpdateLifecycleItems();
-        menu.Items.Add("Open", null, (_, _) => _window.ShowAndActivate());
+        menu.Items.Add("⌂  Open", null, (_, _) => _window.ShowAndActivate());
         if (_pocket is not null)
         {
-            menu.Items.Add("Open Pocket", null, (_, _) => _pocket.Open());
-            menu.Items.Add("Release Pocket interface (keep background)", null, (_, _) => _ = _pocket.ReleaseAsync());
+            menu.Items.Add("▣  Open Pocket", null, (_, _) => _pocket.Open());
+            menu.Items.Add("□  Release Pocket (keep background)", null, (_, _) => _ = _pocket.ReleaseAsync());
         }
         menu.Items.Add(new Forms.ToolStripSeparator());
-        AddLifecycleItem(menu.Items, "Start All", _supervisor.SubmitStartAll);
-        AddLifecycleItem(menu.Items, "Stop All", _supervisor.SubmitStopAll);
-        AddLifecycleItem(menu.Items, "Restart All", _supervisor.SubmitRestartAll);
+        AddLifecycleItem(menu.Items, "▶  Start All", _supervisor.SubmitStartAll);
+        AddLifecycleItem(menu.Items, "■  Stop All", _supervisor.SubmitStopAll);
+        AddLifecycleItem(menu.Items, "↻  Restart All", _supervisor.SubmitRestartAll);
 
         var restartComponent = new Forms.ToolStripMenuItem("Restart component");
         AddLifecycleItem(restartComponent.DropDownItems, "DevCodex", () => _supervisor.SubmitRestart(ManagedComponent.DevCodex));
@@ -61,9 +61,9 @@ public sealed class TrayIconService : IDisposable
         _lifecycleItems.Add(restartComponent);
 
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Open Logs", null, (_, _) => new LogsWindow(logs) { Owner = _window }.Show());
+        menu.Items.Add("≡  Open Logs", null, (_, _) => new LogsWindow(logs) { Owner = _window }.Show());
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Exit", null, (_, _) =>
+        menu.Items.Add("×  Exit", null, (_, _) =>
         {
             menu.Close();
             _window.AllowClose();

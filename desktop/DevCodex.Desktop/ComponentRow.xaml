@@ -13,7 +13,7 @@
             <TextBlock Text="{Binding ProcessLabel}" Margin="0,3,0,0" FontSize="11.5" Foreground="{StaticResource SecondaryText}" />
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Content="Restart" Style="{StaticResource SecondaryButton}" FontSize="10.5" Padding="9,5" Margin="0,0,9,0" Click="Restart_Click" IsEnabled="{Binding DataContext.LifecycleEnabled, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
+            <Button Content="↻" Style="{StaticResource SecondaryButton}" FontSize="16" Padding="8,2" Margin="0,0,9,0" Click="Restart_Click" ToolTip="Restart component" AutomationProperties.Name="Restart component" IsEnabled="{Binding DataContext.LifecycleEnabled, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
             <Border VerticalAlignment="Center" CornerRadius="12" Background="#F5F5F6" Padding="10,5">
             <StackPanel Orientation="Horizontal">
                 <Ellipse Width="7" Height="7" Fill="{Binding StatusBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
