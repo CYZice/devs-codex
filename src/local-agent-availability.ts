@@ -1,6 +1,5 @@
 import { accessSync, constants } from "node:fs";
 import { delimiter, resolve } from "node:path";
-import { normalizeCodexMobileUrl } from "./codex-mobile-bridge.js";
 import {
   LOCAL_AGENT_PROVIDERS,
   type LocalAgentProvider,
@@ -82,14 +81,6 @@ function packageAvailability(
 }
 
 function codexAvailability(env: NodeJS.ProcessEnv): LocalAgentProviderAvailability {
-  if (env.DEVSPACE_STANDALONE_CODEX_PROVIDER !== "1") {
-    try {
-      const url = normalizeCodexMobileUrl(env.DEVSPACE_CODEX_MOBILE_URL ?? "http://127.0.0.1:5900");
-      return { name: "codex", available: true, note: `Codex Mobile at ${url.origin}; connectivity is verified on first run` };
-    } catch (error) {
-      return { name: "codex", available: false, reason: error instanceof Error ? error.message : String(error) };
-    }
-  }
   const availability = commandAvailability("codex", env.CODEX_COMMAND ?? "codex", env);
   return availability.available
     ? {

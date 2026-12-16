@@ -4,8 +4,6 @@ public enum ManagedComponent
 {
     DevCodex,
     Tunnel,
-    Mobile,
-    Frpc,
 }
 
 public enum LifecycleOperation

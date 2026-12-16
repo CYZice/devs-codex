@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "./config.js";
 import { ensureDevspaceDefaultSkills, resolveSubagentsFlag } from "./user-config.js";
@@ -17,6 +17,14 @@ assert.equal(loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "changes" }).widgets, "c
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "full" }).widgets, "full");
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "off" }).widgets, "off");
 assert.equal(loadConfig(baseEnv).toolMode, "minimal");
+assert.equal(loadConfig(baseEnv).orbisCodexEndpointFile, join(homedir(), ".orbis", "codex-desktop-endpoint.json"));
+assert.equal(loadConfig({ ...baseEnv, ORBIS_HOST_STATE_DIR: emptyConfigDir }).orbisCodexEndpointFile,
+  join(emptyConfigDir, "codex-desktop-endpoint.json"));
+assert.equal(loadConfig({
+  ...baseEnv,
+  ORBIS_HOST_STATE_DIR: emptyConfigDir,
+  ORBIS_CODEX_DESKTOP_ENDPOINT: join(emptyConfigDir, "explicit-endpoint.json"),
+}).orbisCodexEndpointFile, join(emptyConfigDir, "explicit-endpoint.json"));
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_TOOL_MODE: "readonly" }).toolMode, "readonly");
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_TOOL_MODE: "minimal" }).toolMode, "minimal");
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_TOOL_MODE: "full" }).toolMode, "full");

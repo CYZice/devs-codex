@@ -7,22 +7,18 @@ namespace DevCodex.Desktop.Tests;
 public sealed class LifecycleSchedulerTests
 {
     [Fact]
-    public void Default_startup_keeps_mcp_tunnel_off_and_mobile_relay_available()
+    public void Default_startup_starts_devspace_and_mcp_tunnel()
     {
-        Assert.False(new DesktopSettings().StartRemoteMcp);
+        Assert.Equal(new[] { ManagedComponent.DevCodex, ManagedComponent.Tunnel }, ProcessSupervisor.StartupComponents(new DesktopSettings().StartRemoteMcp));
         var startup = ProcessSupervisor.StartupComponents(false);
         Assert.DoesNotContain(ManagedComponent.Tunnel, startup);
-        Assert.Contains(ManagedComponent.Mobile, startup);
-        Assert.Contains(ManagedComponent.Frpc, startup);
-        Assert.Contains(ManagedComponent.Tunnel, ProcessSupervisor.StartupComponents(true));
     }
 
     [Fact]
-    public void Stopping_mcp_preserves_mobile_and_stopping_a_backend_stops_its_tunnel_first()
+    public void Stopping_mcp_and_stopping_devspace_stop_the_tunnel_first()
     {
         Assert.Equal(new[] { ManagedComponent.Tunnel }, ProcessSupervisor.StopOrder(ManagedComponent.Tunnel));
         Assert.Equal(new[] { ManagedComponent.Tunnel, ManagedComponent.DevCodex }, ProcessSupervisor.StopOrder(ManagedComponent.DevCodex));
-        Assert.Equal(new[] { ManagedComponent.Frpc, ManagedComponent.Mobile }, ProcessSupervisor.StopOrder(ManagedComponent.Mobile));
         Assert.Equal(new[] { ManagedComponent.DevCodex, ManagedComponent.Tunnel }, ProcessSupervisor.StartOrder(ManagedComponent.Tunnel));
     }
 
@@ -65,7 +61,7 @@ public sealed class LifecycleSchedulerTests
     {
         var startCalls = 0;
         var result = await LifecycleRestart.RunAsync(
-            _ => Task.FromResult(LifecycleResult.Failure(LifecycleOperation.StopAll, null, "FRPC is external.")),
+            _ => Task.FromResult(LifecycleResult.Failure(LifecycleOperation.StopAll, null, "A managed service is external.")),
             _ =>
             {
                 startCalls++;
@@ -74,7 +70,7 @@ public sealed class LifecycleSchedulerTests
             CancellationToken.None);
 
         Assert.False(result.Succeeded);
-        Assert.Contains("FRPC is external.", result.Message);
+        Assert.Contains("A managed service is external.", result.Message);
         Assert.Contains("All service paths were restored", result.Message);
         Assert.Equal(1, startCalls);
     }
@@ -83,12 +79,12 @@ public sealed class LifecycleSchedulerTests
     public async Task Restart_all_reports_when_recovery_after_a_stop_conflict_also_fails()
     {
         var result = await LifecycleRestart.RunAsync(
-            _ => Task.FromResult(LifecycleResult.Failure(LifecycleOperation.StopAll, null, "FRPC is external.")),
+            _ => Task.FromResult(LifecycleResult.Failure(LifecycleOperation.StopAll, null, "A managed service is external.")),
             _ => Task.FromResult(LifecycleResult.Failure(LifecycleOperation.StartAll, null, "DevCodex would not start.")),
             CancellationToken.None);
 
         Assert.False(result.Succeeded);
-        Assert.Contains("FRPC is external.", result.Message);
+        Assert.Contains("A managed service is external.", result.Message);
         Assert.Contains("Service restoration also failed: DevCodex would not start.", result.Message);
     }
 

@@ -13,19 +13,15 @@ public sealed class TrayIconService : IDisposable
     private readonly Func<Task> _exit;
     private readonly List<Forms.ToolStripItem> _lifecycleItems = [];
     private Drawing.Icon? _renderedIcon;
-    private readonly PocketInterfaceController? _pocket;
     private int _lastIconState = -1;
 
-    public TrayIconService(MainWindow window, ProcessSupervisor supervisor, LogManager logs, Func<Task> exit, PocketInterfaceController? pocket = null)
+    public TrayIconService(MainWindow window, ProcessSupervisor supervisor, LogManager logs, Func<Task> exit)
     {
         _window = window;
         _supervisor = supervisor;
         _exit = exit;
-        _pocket = pocket;
         _icon = new Forms.NotifyIcon { Text = "DevCodex Desktop", Visible = true, ContextMenuStrip = BuildMenu(logs) };
         _icon.DoubleClick += (_, _) => _window.ShowAndActivate();
-        _icon.BalloonTipClicked += (_, _) => _pocket?.Open(attention: true);
-        if (_pocket is not null) _pocket.Notification += ShowPocketNotification;
         _supervisor.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(ProcessSupervisor.OverallState) or nameof(ProcessSupervisor.LifecycleEnabled))
@@ -42,11 +38,6 @@ public sealed class TrayIconService : IDisposable
         var menu = new Forms.ContextMenuStrip();
         menu.Opening += (_, _) => UpdateLifecycleItems();
         menu.Items.Add("⌂  Open", null, (_, _) => _window.ShowAndActivate());
-        if (_pocket is not null)
-        {
-            menu.Items.Add("▣  Open Pocket", null, (_, _) => _pocket.Open());
-            menu.Items.Add("□  Release Pocket (keep background)", null, (_, _) => _ = _pocket.ReleaseAsync());
-        }
         menu.Items.Add(new Forms.ToolStripSeparator());
         var mcp = new Forms.ToolStripMenuItem("MCP tunnel");
         AddLifecycleItem(mcp.DropDownItems, "▶  Start", () => _supervisor.SubmitStart(ManagedComponent.Tunnel));
@@ -59,8 +50,6 @@ public sealed class TrayIconService : IDisposable
         var restartComponent = new Forms.ToolStripMenuItem("Restart component");
         AddLifecycleItem(restartComponent.DropDownItems, "DevCodex", () => _supervisor.SubmitRestart(ManagedComponent.DevCodex));
         AddLifecycleItem(restartComponent.DropDownItems, "Secure MCP Tunnel", () => _supervisor.SubmitRestart(ManagedComponent.Tunnel));
-        AddLifecycleItem(restartComponent.DropDownItems, "Codex Mobile", () => _supervisor.SubmitRestart(ManagedComponent.Mobile));
-        AddLifecycleItem(restartComponent.DropDownItems, "FRPC", () => _supervisor.SubmitRestart(ManagedComponent.Frpc));
         menu.Items.Add(restartComponent);
         _lifecycleItems.Add(restartComponent);
 
@@ -153,6 +142,5 @@ public sealed class TrayIconService : IDisposable
         }).ToArray();
 
     [DllImport("user32.dll", SetLastError = true)] private static extern bool DestroyIcon(IntPtr handle);
-    private void ShowPocketNotification(string title, string message, bool warning) => UiThread.Post(() => _icon.ShowBalloonTip(5000, title, message, warning ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info));
-    public void Dispose() { if (_pocket is not null) _pocket.Notification -= ShowPocketNotification; _icon.Visible = false; _icon.Dispose(); _renderedIcon?.Dispose(); }
+    public void Dispose() { _icon.Visible = false; _icon.Dispose(); _renderedIcon?.Dispose(); }
 }

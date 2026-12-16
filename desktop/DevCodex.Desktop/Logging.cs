@@ -7,7 +7,7 @@ public sealed class LogManager
     public LogManager(string directory)
     {
         DirectoryPath = directory; Directory.CreateDirectory(directory);
-        _logs = new[] { "controller", "devcodex", "tunnel", "mobile", "frpc" }.ToDictionary(x => x, x => new RollingLog(Path.Combine(directory, x + ".log")));
+        _logs = new[] { "controller", "devcodex", "tunnel" }.ToDictionary(x => x, x => new RollingLog(Path.Combine(directory, x + ".log")));
     }
     public RollingLog this[string name] => _logs[name];
     public string[] Names => _logs.Keys.ToArray();

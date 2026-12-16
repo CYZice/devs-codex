@@ -13,7 +13,6 @@ import { createManagedWorktree } from "./git-worktrees.js";
 import {
   AccessDeniedError,
   assertAllowedPath,
-  assertAllowedPathOrExactRoot,
   isPathInsideRoot,
   resolveAllowedPath,
 } from "./roots.js";
@@ -83,11 +82,6 @@ export interface OpenWorkspaceOptions {
   conversationScopeId?: string;
 }
 
-export interface ExactWorkspaceRootProvider {
-  listExactWorkspaceRoots(): Promise<readonly string[]>;
-  getCachedExactWorkspaceRoots(): readonly string[];
-}
-
 type PathStats = Stats;
 type DirectoryOps = {
   stat: (path: string) => Promise<PathStats>;
@@ -101,7 +95,6 @@ export class WorkspaceRegistry {
   constructor(
     private readonly config: ServerConfig,
     private readonly store?: WorkspaceStore,
-    private readonly exactWorkspaceRoots?: ExactWorkspaceRootProvider,
   ) {}
 
   async openWorkspace(
@@ -113,7 +106,7 @@ export class WorkspaceRegistry {
     const workspaceInput = { ...requestedInput, path: authorization.path };
     const conversationScopeId = openOptions.conversationScopeId;
     if (!conversationScopeId || !this.store) {
-      return this.openNewWorkspace(workspaceInput, authorization.exactRoots);
+      return this.openNewWorkspace(workspaceInput);
     }
 
     const projectKey = await this.conversationProjectKey(workspaceInput);
@@ -122,8 +115,7 @@ export class WorkspaceRegistry {
       const context = await this.openWorktreeWorkspace(
         workspaceInput.path,
         workspaceInput.baseRef,
-        authorization.exactRoots,
-      );
+          );
       return {
         ...context,
         // A new worktree always has its own workspace-specific context.
@@ -147,8 +139,7 @@ export class WorkspaceRegistry {
       workspaceInput,
       conversationScopeId,
       targetKey,
-      authorization.exactRoots,
-    );
+      );
     this.pendingCheckoutOpens.set(operationKey, open);
 
     try {
@@ -162,22 +153,20 @@ export class WorkspaceRegistry {
 
   private async openNewWorkspace(
     options: OpenWorkspaceInput,
-    exactRoots: readonly string[],
   ): Promise<WorkspaceContext> {
     const mode = options.mode ?? "checkout";
 
     if (mode === "worktree") {
-      return this.openWorktreeWorkspace(options.path, options.baseRef, exactRoots);
+      return this.openWorktreeWorkspace(options.path, options.baseRef);
     }
 
-    return this.openCheckoutWorkspace(options.path, exactRoots);
+    return this.openCheckoutWorkspace(options.path);
   }
 
   private async openConversationCheckout(
     input: OpenWorkspaceInput,
     conversationScopeId: string,
     targetKey: string,
-    exactRoots: readonly string[],
   ): Promise<WorkspaceContext> {
     const binding = this.store?.getConversationBinding(conversationScopeId, targetKey);
     if (binding) {
@@ -196,7 +185,7 @@ export class WorkspaceRegistry {
       this.store?.deleteConversationBinding(conversationScopeId, targetKey);
     }
 
-    const context = await this.openCheckoutWorkspace(input.path, exactRoots);
+    const context = await this.openCheckoutWorkspace(input.path);
     this.store?.setConversationBinding({
       conversationScopeId,
       targetKey,
@@ -344,9 +333,8 @@ export class WorkspaceRegistry {
 
   private async openCheckoutWorkspace(
     path: string,
-    exactRoots: readonly string[],
   ): Promise<WorkspaceContext> {
-    const root = assertAllowedPathOrExactRoot(path, this.config.allowedRoots, exactRoots);
+    const root = assertAllowedPath(path, this.config.allowedRoots);
     const rootStats = await ensureCheckoutWorkspaceRoot(root);
     if (!rootStats.isDirectory()) {
       throw new Error(`Workspace root must be a directory: ${path}`);
@@ -358,13 +346,11 @@ export class WorkspaceRegistry {
   private async openWorktreeWorkspace(
     path: string,
     baseRef: string | undefined,
-    exactRoots: readonly string[],
   ): Promise<WorkspaceContext> {
     const worktree = await createManagedWorktree({
       sourcePath: path,
       baseRef,
       config: this.config,
-      exactSourceRoots: exactRoots,
     });
 
     return this.createWorkspaceContext({
@@ -423,16 +409,15 @@ export class WorkspaceRegistry {
   }
 
   private assertWorkspaceRootAllowed(root: string, mode: WorkspaceMode, sourceRoot: string | undefined): string {
-    const exactRoots = this.exactWorkspaceRoots?.getCachedExactWorkspaceRoots() ?? [];
     if (mode === "worktree") {
       if (!sourceRoot) {
         throw new Error(`Stored worktree workspace is missing sourceRoot: ${root}`);
       }
-      assertAllowedPathOrExactRoot(sourceRoot, this.config.allowedRoots, exactRoots);
+      assertAllowedPath(sourceRoot, this.config.allowedRoots);
       return assertAllowedPath(root, [this.config.worktreeRoot]);
     }
 
-    return assertAllowedPathOrExactRoot(root, this.config.allowedRoots, exactRoots);
+    return assertAllowedPath(root, this.config.allowedRoots);
   }
 
   async resolveAuthorizedPath(path: string): Promise<string> {
@@ -441,22 +426,8 @@ export class WorkspaceRegistry {
 
   private async authorizeWorkspacePath(path: string): Promise<{
     path: string;
-    exactRoots: readonly string[];
   }> {
-    try {
-      return {
-        path: assertAllowedPath(path, this.config.allowedRoots),
-        exactRoots: [],
-      };
-    } catch (error) {
-      if (!(error instanceof AccessDeniedError) || !this.exactWorkspaceRoots) throw error;
-    }
-
-    const exactRoots = await this.exactWorkspaceRoots.listExactWorkspaceRoots();
-    return {
-      path: assertAllowedPathOrExactRoot(path, this.config.allowedRoots, exactRoots),
-      exactRoots,
-    };
+    return { path: assertAllowedPath(path, this.config.allowedRoots) };
   }
 
   private async loadInitialAgentsFiles(root: string): Promise<LoadedAgentsFile[]> {

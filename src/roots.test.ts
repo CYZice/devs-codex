@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   assertAllowedPath,
-  assertAllowedPathOrExactRoot,
   expandHomePath,
   resolveAllowedPath,
 } from "./roots.js";
@@ -30,19 +29,6 @@ assert.equal(
   resolve("/workspace", "~/file.txt"),
 );
 
-const exactProject = resolve(home, "codex-project");
-assert.equal(
-  assertAllowedPathOrExactRoot(exactProject, [], [exactProject]),
-  exactProject,
-);
-assert.throws(
-  () => assertAllowedPathOrExactRoot(resolve(exactProject, "nested"), [], [exactProject]),
-  /not an exact trusted project root/,
-);
-assert.throws(
-  () => assertAllowedPathOrExactRoot(resolve(exactProject, ".."), [], [exactProject]),
-  /not an exact trusted project root/,
-);
 
 if (process.platform === "win32") {
   assert.throws(

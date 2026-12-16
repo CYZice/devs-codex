@@ -1,8 +1,8 @@
-# DevCodex 资源与架构精简设计
+# DevCodex 资源与架构精简：历史评估
 
-状态：轻量模式和共享 Codex provider 已在源码实现，当前运行的安装版尚未切换；Node 合并仍为候选方案。2026-11-03 的改造加入 MCP 隧道按需启动、组件单独停止和默认共享 provider。早期资源采样与缓存分析记录于下文。
+DevCodex Desktop 现在只管理 DevSpace 和 MCP 隧道。Codex 会话读取复用 Orbis 接入的 Codex Desktop 后端；本机文件工具仍由 DevSpace 直接执行。实际使用见 [lightweight-mode.md](lightweight-mode.md)。
 
-当前行为见 [lightweight-mode.md](lightweight-mode.md)。保留四组件监督、Pi、本机工具及现有授权。Desktop 默认不启动远程 MCP 隧道；需要时手动开启，各组件可单独停止。托盘保留独立窗口打开/释放，页面保存确认后才关闭所属 HWND；Pocket 已有的缓存预算、闲置回收、隐藏页面处理与通知机制继续使用。
+以下为此前 Pocket 联运方案的资源采样、验证和备选设计。其启动顺序、安装状态和计划均对应当时的部署。
 
 验证覆盖真实 Chrome 窗口关闭、其他窗口保留、存储失败阻止关闭、草稿/路由/消息锚点恢复、关闭后的模拟审批与完成通知、隐藏事件恢复及实际搜索索引闲置回收。模型执行与上传/录音等完整端到端场景仍应按伴随仓库的手工测试核实；隔离验证使用模拟 Codex，不修改真实对话。安装包位于 `releases/lightweight-20261011/`，当前运行服务因存在活跃任务未重启或替换。
 
@@ -16,22 +16,12 @@
 
 合并 Node 是部署整合，不能代替缓存回收。先处理可确认的资源保留与界面生命周期，再评估入口合并，每一步都保持可运行。
 
-## 共享 provider 与第二套 App Server 的实际来源
+## Provider 与运行时
 
-DevSpace 的 `codex_dispatch` 原本就通过 HTTP bridge 使用 Mobile 后端。本次将
-`devspace agents run codex` 的默认 provider 也接入同一后端，每个代理使用独立
-thread，保留 workspace、模型、推理强度和写权限。Mobile 不可用时直接报告错误。
-只有显式设置 `DEVSPACE_STANDALONE_CODEX_PROVIDER=1` 才启动独立 App Server。
-
-`LocalAgentRuntimePool` 是按任务管理 provider 资源的进程内类，不会因为支持
-Claude、OpenCode、Pi、ACP 就同时启动它们。默认 Codex 客户端闲置两分钟后释放；
-daemon 没有任务、连接和温热 runtime 后再闲置约 30 秒退出。清理客户端不会停止
-Mobile 或删除对话。
+DevSpace 的本地 agent provider 按任务按需启动。Codex 使用主机上的 `codex` 命令，Claude、OpenCode、Pi 和 ACP provider 分别使用各自的本地集成；未被选择的 provider 不会启动。
 
 本机额外的 Codex 进程链归属于 `tunnel-client → cmd → Node → Codex app-server`，
-来源是隧道程序内置的 Codex 助手。当前二进制没有公开禁用它的启动参数。新版
-Desktop 默认关闭 MCP 隧道，手动启动时这套内置助手仍可能出现。FRPC 是另一条
-Mobile 远程访问链，不能把两种隧道混为一谈。
+来源是隧道程序的内置助手。Desktop 默认关闭 MCP 隧道，也可以独立启动它。
 
 真实共享 provider 调用返回 `DEVSPACE_SHARED_RUNTIME_OK`，耗时 12,684 ms，前后
 Codex PID 相同，没有新增 App Server。完整请求和进程记录在
@@ -97,7 +87,7 @@ Codex 执行权限不能替代 DevSpace 的 allowed-root 检查；特别是 file
 
 ## Pocket 增长风险：证据与边界
 
-确认对象是本机安装的 `codexapp` 0.1.117，入口 `dist-cli/index.js`；源码对应 `../codex-mobile/src/server/codexAppServerBridge.ts` 的 `AppServerProcess`。
+Codex provider 的 runtime 版本由部署环境决定，DevSpace 只依赖主机上的 `codex` 命令及其 app-server 接口。
 
 | 缓存 | 已确认行为 | 风险 |
 | --- | --- | --- |
@@ -142,7 +132,7 @@ flowchart LR
     Desktop[桌面控制器 / 托盘] -. 生命周期与通知 .-> Core
 ```
 
-图中 MCP 和 Web 接入是同一 Node 进程里的两个 HTTP listener，Workspace 与 Runtime 是内部模块，不是新服务或新进程。保留端口是因为现有 ChatGPT 隧道、FRPC、网页连接分别使用它们；没有理由同时改变全部网络接入。
+图中 MCP 和 Web 接入是同一 Node 进程里的两个 HTTP listener，Workspace 与 Runtime 是内部模块，不是新服务或新进程。保留端口是因为现有 ChatGPT 隧道和网页连接使用它们；没有理由同时改变全部网络接入。
 
 | 模块 | 唯一职责/所有者 |
 | --- | --- |
@@ -195,7 +185,6 @@ DevSpace 本身面向 MCP host 的独立产品入口是否继续发布，需要�
 - 可选模块的加载调整须有实际测量收益，并保留当前稳定的核心工具链；此次不为 CLI 的 Pi 导入进行迁移。
 - 终端、历史搜索、用量统计、Telegram 等非核心模块按使用条件启动；基础任务队列、审批和事件恢复始终独立于页面。
 - 不使用远程接入时可不启动相应隧道，不能通过合并 Node 顺带更改隧道所有权或凭据。
-- 当前部署文档指出 FRPC 还承载无关的 `muzhi-local-web` 代理。它是共享组件，轻量模式不能自动停掉整个 FRPC；是否调整其配置由用户决定。
 - `minimal` 工具模式减少 model-facing 工具，不自动减少模块导入；轻量必须体现在依赖和生命周期。
 
 ## 补充核查：合并收益与轻量模式

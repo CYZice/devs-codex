@@ -10,7 +10,6 @@ public partial class App : System.Windows.Application
     private const string ActivationEventName = @"Local\DevCodex.Desktop.Activate";
     private ProcessSupervisor? _supervisor;
     private TrayIconService? _tray;
-    private PocketInterfaceController? _pocket;
     private Mutex? _instanceMutex;
     private EventWaitHandle? _activationEvent;
     private CancellationTokenSource? _activationCancellation;
@@ -35,7 +34,6 @@ public partial class App : System.Windows.Application
         var settingsStore = new SettingsStore();
         var settings = settingsStore.Load();
         var backendConfig = new BackendConfigService(settings, new SecretStore());
-        backendConfig.ImportLegacySecretsIfNeeded();
         var logs = new LogManager(settings.LogDirectory);
         var uiSmokeTest = e.Args.Contains("--ui-smoke-test", StringComparer.OrdinalIgnoreCase);
         var lifecycleSmokeTest = e.Args.Contains("--lifecycle-smoke-test", StringComparer.OrdinalIgnoreCase);
@@ -43,9 +41,7 @@ public partial class App : System.Windows.Application
         var uiOnly = uiSmokeTest || snapshotArgument is not null || e.Args.Contains("--ui-only", StringComparer.OrdinalIgnoreCase);
         _supervisor = ProcessSupervisor.Create(settings, backendConfig, logs, lifecycleEnabled: !uiOnly);
         var window = new MainWindow(_supervisor, settingsStore, backendConfig, logs);
-        if (!uiOnly) _pocket = new PocketInterfaceController(new ManagedPocketWindow());
-        _tray = new TrayIconService(window, _supervisor, logs, ExitAsync, _pocket);
-        _pocket?.Start();
+        _tray = new TrayIconService(window, _supervisor, logs, ExitAsync);
         window.Show();
         WatchForActivation(window, _activationCancellation.Token);
         if (uiOnly) await _supervisor.ObserveAllAsync();
@@ -123,7 +119,7 @@ public partial class App : System.Windows.Application
         var start = await supervisor.RequestStartAllAsync();
         if (!start.Succeeded) throw new InvalidOperationException($"Lifecycle smoke start failed: {start.Message}");
 
-        foreach (var component in new[] { ManagedComponent.DevCodex, ManagedComponent.Tunnel, ManagedComponent.Mobile, ManagedComponent.Frpc })
+        foreach (var component in new[] { ManagedComponent.DevCodex, ManagedComponent.Tunnel })
         {
             var restart = await supervisor.RequestRestartAsync(component);
             if (!restart.Succeeded) throw new InvalidOperationException($"Lifecycle smoke restart {component} failed: {restart.Message}");
@@ -137,7 +133,6 @@ public partial class App : System.Windows.Application
 
     private async Task ExitAsync()
     {
-        _pocket?.Dispose();
         if (_supervisor is not null) await _supervisor.RequestStopAllAsync().ConfigureAwait(false);
         _activationCancellation?.Cancel();
         if (_activationWatcher is not null) await _activationWatcher.ConfigureAwait(false);

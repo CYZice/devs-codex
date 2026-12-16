@@ -10,7 +10,7 @@ import {
   assert.equal(availability.name, "codex");
   assert.equal(typeof availability.available, "boolean");
   if (availability.available) {
-    assert.match(availability.note ?? "", /Codex Mobile.*connectivity is verified on first run/);
+    assert.match(availability.note ?? "", /executable detected; app-server support is verified on first run/);
   }
 }
 
@@ -18,7 +18,6 @@ import {
   const availability = checkLocalAgentProviderAvailability("codex", {
     ...process.env,
     CODEX_COMMAND: "/definitely/missing/devspace-codex",
-    DEVSPACE_STANDALONE_CODEX_PROVIDER: "1",
   });
   assert.equal(availability.available, false);
   assert.match(availability.reason ?? "", /executable not found/);

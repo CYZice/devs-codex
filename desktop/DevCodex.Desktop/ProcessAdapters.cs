@@ -275,7 +275,6 @@ public sealed class DevCodexAdapter : ProcessComponentAdapter
         info.ArgumentList.Add("dist/cli.js"); info.ArgumentList.Add("serve");
         info.Environment["HOST"] = "127.0.0.1"; info.Environment["PORT"] = "7676";
         info.Environment["DEVSPACE_TOOL_MODE"] = "codex"; info.Environment["DEVSPACE_WIDGETS"] = "changes";
-        info.Environment["DEVSPACE_CODEX_MOBILE_URL"] = "http://127.0.0.1:5900";
         info.Environment["DEVSPACE_TUNNEL_AUTH_TOKEN"] = _runtime.TunnelAuthToken;
         info.Environment["DEVSPACE_CONFIG_DIR"] = _settings.DevspaceConfigDirectory;
         info.Environment["DEVSPACE_STATE_DIR"] = _settings.DevspaceStateDirectory;
@@ -367,40 +366,6 @@ public static class TunnelProxySelector
         {
             return false;
         }
-    }
-}
-
-public sealed class MobileAdapter : ProcessComponentAdapter
-{
-    private readonly DesktopSettings _settings;
-    private readonly BackendConfigService _config;
-    public MobileAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs, ManagedProcessRegistry registry) : base(new(ManagedComponent.Mobile, "Codex Mobile", "M"), logs["mobile"], logs["controller"], registry) { _settings = settings; _config = config; }
-    protected override ProcessStartInfo CreateStartInfo()
-    {
-        var password = _config.GetMobilePassword() ?? throw new InvalidOperationException("Codex Mobile password is not configured.");
-        var info = DevCodexAdapter.BaseInfo(_settings.NodeExecutable, Path.GetDirectoryName(_settings.MobileEntry)!);
-        foreach (var value in new[] { _settings.MobileEntry, "--host", "127.0.0.1", "--port", "5900", "--strict-port", "--no-tunnel", "--no-open", "--no-login", "--password", password, "--sandbox-mode", "workspace-write", "--approval-policy", "on-request" }) info.ArgumentList.Add(value);
-        if (File.Exists(_settings.CodexExecutable)) info.Environment["CODEXUI_CODEX_COMMAND"] = _settings.CodexExecutable;
-        info.Environment.Remove("CODEX_HOME");
-        return info;
-    }
-    protected override Task<bool> ProbeAsync(CancellationToken token) => Health.HttpAsync("http://127.0.0.1:5900/healthz", token);
-}
-
-public sealed class FrpcAdapter : ProcessComponentAdapter
-{
-    private readonly DesktopSettings _settings;
-    private readonly BackendConfigService _config;
-    public FrpcAdapter(DesktopSettings settings, BackendConfigService config, LogManager logs, ManagedProcessRegistry registry) : base(new(ManagedComponent.Frpc, "FRPC", "F", true), logs["frpc"], logs["controller"], registry) { _settings = settings; _config = config; }
-    protected override ProcessStartInfo CreateStartInfo()
-    {
-        var info = DevCodexAdapter.BaseInfo(_settings.FrpcExecutable, Path.GetDirectoryName(_settings.FrpcExecutable)!);
-        info.ArgumentList.Add("-c"); info.ArgumentList.Add(_settings.FrpcConfig); return info;
-    }
-    protected override Task<bool> ProbeAsync(CancellationToken token)
-    {
-        var pid = Process is { HasExited: false } ? Process.Id : ProcessDiscovery.ByName("frpc");
-        return Task.FromResult(pid is not null && ProcessDiscovery.HasEstablishedConnection(pid.Value));
     }
 }
 
@@ -532,39 +497,5 @@ public sealed class ManagedProcessRegistry
         var temporary = _path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(_records, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(temporary, _path, true);
-    }
-}
-
-internal static class ProcessDiscovery
-{
-    public static int? ByName(string name)
-    {
-        foreach (var process in Process.GetProcessesByName(name))
-        {
-            try
-            {
-                if (!process.HasExited) return process.Id;
-            }
-            catch (System.ComponentModel.Win32Exception) { return process.Id; }
-        }
-        return null;
-    }
-
-    public static bool HasEstablishedConnection(int pid) => RunNetstat().Any(line =>
-    {
-        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length >= 5 && parts[3].Equals("ESTABLISHED", StringComparison.OrdinalIgnoreCase) && parts[4] == pid.ToString();
-    });
-
-    private static string[] RunNetstat()
-    {
-        try
-        {
-            using var process = Process.Start(new ProcessStartInfo("netstat.exe", "-ano -p tcp") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true });
-            var text = process!.StandardOutput.ReadToEnd();
-            process.WaitForExit(3000);
-            return text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        }
-        catch { return []; }
     }
 }

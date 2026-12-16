@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { loadConfig, type ServerConfig } from "./config.js";
 import { GitWorktreeError } from "./git-worktrees.js";
 import { SqliteWorkspaceStore } from "./workspace-store.js";
-import { WorkspaceRegistry, type ExactWorkspaceRootProvider } from "./workspaces.js";
+import { WorkspaceRegistry } from "./workspaces.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -138,29 +138,6 @@ test("workspace paths outside the allowed roots are rejected", async (t) => {
   );
 });
 
-test("a Codex thread cwd allows only that exact project directory", async (t) => {
-  const context = await fixture(t);
-  const provider: ExactWorkspaceRootProvider = {
-    async listExactWorkspaceRoots() {
-      return [context.outsideRoot];
-    },
-    getCachedExactWorkspaceRoots() {
-      return [context.outsideRoot];
-    },
-  };
-  const registry = new WorkspaceRegistry(context.config, undefined, provider);
-
-  const opened = await registry.openWorkspace(context.outsideRoot);
-  assert.equal(opened.workspace.root, context.outsideRoot);
-  await assert.rejects(
-    () => registry.openWorkspace(join(context.outsideRoot, "nested")),
-    /not an exact trusted project root/,
-  );
-  await assert.rejects(
-    () => registry.openWorkspace(join(context.outsideRoot, "..")),
-    /not an exact trusted project root/,
-  );
-});
 
 test("a symlinked allowed root preserves checkout and worktree path behavior", { skip: platform() === "win32" }, async (t) => {
   const context = await fixture(t);

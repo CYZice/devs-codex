@@ -11,7 +11,6 @@ import {
   type ClaudeQueryFactory,
 } from "./local-agent-claude.js";
 import { CodexLocalAgentDriver } from "./local-agent-codex.js";
-import { CodexMobileAgentDriver } from "./local-agent-codex-mobile.js";
 import {
   OpencodeLocalAgentDriver,
   extractOpenCodeFinalResponse,
@@ -63,9 +62,7 @@ export function createLocalAgentAdapter(
 }
 
 function createCodexDriver(env: NodeJS.ProcessEnv = process.env): LocalAgentDriver {
-  return env.DEVSPACE_STANDALONE_CODEX_PROVIDER === "1"
-    ? new CodexLocalAgentDriver(env)
-    : new CodexMobileAgentDriver(env);
+  return new CodexLocalAgentDriver(env);
 }
 
 export function extractLocalAgentResponseText(value: unknown): string {

@@ -14,7 +14,7 @@ const DEFAULT_ARTIFACT_MAX_FILE_BYTES = 100 * 1024 * 1024;
 export interface ServerConfig {
   host: string;
   port: number;
-  codexMobileUrl: string;
+  orbisCodexEndpointFile: string;
   oauth: OAuthConfig;
   tunnelAuthToken?: string;
   allowedRoots: string[];
@@ -237,7 +237,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     host,
     port,
-    codexMobileUrl: env.DEVSPACE_CODEX_MOBILE_URL ?? "http://127.0.0.1:5900",
+    orbisCodexEndpointFile: resolve(expandHomePath(
+      env.ORBIS_CODEX_DESKTOP_ENDPOINT?.trim() || join(
+        env.ORBIS_HOST_STATE_DIR?.trim() || join(homedir(), ".orbis"),
+        "codex-desktop-endpoint.json",
+      ),
+    )),
     oauth: parseOAuthConfig(env, files.auth.ownerToken),
     tunnelAuthToken: parseOptionalSecret(env.DEVSPACE_TUNNEL_AUTH_TOKEN, "DEVSPACE_TUNNEL_AUTH_TOKEN"),
     allowedRoots: parseAllowedRoots(env.DEVSPACE_ALLOWED_ROOTS ?? files.config.allowedRoots),

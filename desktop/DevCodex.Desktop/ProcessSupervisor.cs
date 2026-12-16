@@ -6,8 +6,6 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 {
     private readonly DevCodexAdapter _dev;
     private readonly TunnelAdapter _tunnel;
-    private readonly MobileAdapter _mobile;
-    private readonly FrpcAdapter _frpc;
     private readonly RollingLog _controller;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly PeriodicTimer _healthTimer = new(TimeSpan.FromSeconds(10));
@@ -20,13 +18,11 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     private string? _lastError;
     private string _currentOperation = "Idle";
 
-    private ProcessSupervisor(DevCodexAdapter dev, TunnelAdapter tunnel, MobileAdapter mobile, FrpcAdapter frpc, LogManager logs, bool lifecycleEnabled, DesktopSettings settings)
+    private ProcessSupervisor(DevCodexAdapter dev, TunnelAdapter tunnel, LogManager logs, bool lifecycleEnabled, DesktopSettings settings)
     {
         _dev = dev;
         _settings = settings;
         _tunnel = tunnel;
-        _mobile = mobile;
-        _frpc = frpc;
         _controller = logs["controller"];
         _lifecycleEnabled = lifecycleEnabled;
         _recovery = Enum.GetValues<ManagedComponent>().ToDictionary(component => component, _ => new ComponentRecoveryTracker());
@@ -43,14 +39,12 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
     {
         var runtime = new RuntimeSecrets(config.Secrets);
         var registry = new ManagedProcessRegistry(Path.Combine(AppDiscovery.FindDesktopDataDirectory(), "managed-processes.json"));
-        return new(new(settings, runtime, logs, registry), new(settings, config, runtime, logs, registry), new(settings, config, logs, registry), new(settings, config, logs, registry), logs, lifecycleEnabled, settings);
+        return new(new(settings, runtime, logs, registry), new(settings, config, runtime, logs, registry), logs, lifecycleEnabled, settings);
     }
 
-    private ProcessComponentAdapter[] Components => [_dev, _tunnel, _mobile, _frpc];
+    private ProcessComponentAdapter[] Components => [_dev, _tunnel];
     public ComponentStatus DevCodex => _dev.Status;
     public ComponentStatus Tunnel => _tunnel.Status;
-    public ComponentStatus Mobile => _mobile.Status;
-    public ComponentStatus Frpc => _frpc.Status;
     public bool IsBusy => _scheduler.IsBusy;
     public bool LifecycleEnabled => _lifecycleEnabled && !IsBusy;
     public string CurrentOperation { get => _currentOperation; private set { _currentOperation = value; PropertyChanged?.Invoke(this, new(nameof(CurrentOperation))); } }
@@ -105,22 +99,20 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 
     private async Task<LifecycleResult> StartAllCoreAsync(CancellationToken token)
     {
-        return await StartRequestedAsync([ManagedComponent.Mobile, ManagedComponent.DevCodex, ManagedComponent.Frpc, ManagedComponent.Tunnel], token).ConfigureAwait(false);
+        return await StartRequestedAsync([ManagedComponent.DevCodex, ManagedComponent.Tunnel], token).ConfigureAwait(false);
     }
 
     internal static ManagedComponent[] StartupComponents(bool remoteMcp) => remoteMcp
-        ? [ManagedComponent.Mobile, ManagedComponent.DevCodex, ManagedComponent.Frpc, ManagedComponent.Tunnel]
-        : [ManagedComponent.Mobile, ManagedComponent.DevCodex, ManagedComponent.Frpc];
+        ? [ManagedComponent.DevCodex, ManagedComponent.Tunnel]
+        : [ManagedComponent.DevCodex];
     internal static ManagedComponent[] StartOrder(ManagedComponent component) => component switch
     {
         ManagedComponent.Tunnel => [ManagedComponent.DevCodex, ManagedComponent.Tunnel],
-        ManagedComponent.Frpc => [ManagedComponent.Mobile, ManagedComponent.Frpc],
         _ => [component],
     };
     internal static ManagedComponent[] StopOrder(ManagedComponent component) => component switch
     {
         ManagedComponent.DevCodex => [ManagedComponent.Tunnel, ManagedComponent.DevCodex],
-        ManagedComponent.Mobile => [ManagedComponent.Frpc, ManagedComponent.Mobile],
         _ => [component],
     };
     private ProcessComponentAdapter Adapter(ManagedComponent component) => Components.Single(x => x.Status.Component == component);
@@ -174,7 +166,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
 
         SetDesiredRunning([]);
         var failures = new List<string>();
-        foreach (var component in new ProcessComponentAdapter[] { _tunnel, _dev, _frpc, _mobile })
+        foreach (var component in new ProcessComponentAdapter[] { _tunnel, _dev })
         {
             var result = await component.StopAsync(token).ConfigureAwait(false);
             if (!result.Succeeded) failures.Add(result.Message);
@@ -199,9 +191,7 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
         return component switch
         {
             ManagedComponent.DevCodex => await RestartPrimaryAsync(component, _tunnel, _dev, token).ConfigureAwait(false),
-            ManagedComponent.Mobile => await RestartPrimaryAsync(component, _frpc, _mobile, token).ConfigureAwait(false),
             ManagedComponent.Tunnel => await RestartSingleAsync(component, _tunnel, token).ConfigureAwait(false),
-            ManagedComponent.Frpc => await RestartSingleAsync(component, _frpc, token).ConfigureAwait(false),
             _ => LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, "Unknown component."),
         };
     }
@@ -255,11 +245,6 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
                 await Task.WhenAll(Components.Select(x => x.CheckHealthAsync(_shutdown.Token))).ConfigureAwait(false);
                 await RecoverIfNeededAsync(_dev, ManagedComponent.DevCodex, _shutdown.Token).ConfigureAwait(false);
                 if (_dev.IsHealthy) await RecoverIfNeededAsync(_tunnel, ManagedComponent.Tunnel, _shutdown.Token).ConfigureAwait(false);
-                await RecoverIfNeededAsync(_mobile, ManagedComponent.Mobile, _shutdown.Token).ConfigureAwait(false);
-                // FRPC is an independent process with its own desired-running state.
-                // Do not gate its recovery on Mobile's last probe: a transient Mobile
-                // failure must not leave a dead tunnel unrecovered indefinitely.
-                await RecoverIfNeededAsync(_frpc, ManagedComponent.Frpc, _shutdown.Token).ConfigureAwait(false);
                 Refresh();
             }
         }
@@ -284,10 +269,8 @@ public sealed class ProcessSupervisor : INotifyPropertyChanged, IDisposable
         var result = component switch
         {
             ManagedComponent.DevCodex => await RestartPrimaryAsync(component, _tunnel, _dev, token).ConfigureAwait(false),
-            ManagedComponent.Mobile => await RestartPrimaryAsync(component, _frpc, _mobile, token).ConfigureAwait(false),
             ManagedComponent.Tunnel when decision.Attempt >= 3 => await RestartPrimaryAsync(ManagedComponent.DevCodex, _tunnel, _dev, token).ConfigureAwait(false),
             ManagedComponent.Tunnel => await RestartSingleAsync(component, _tunnel, token).ConfigureAwait(false),
-            ManagedComponent.Frpc => await RestartSingleAsync(component, _frpc, token).ConfigureAwait(false),
             _ => LifecycleResult.Failure(LifecycleOperation.RestartComponent, component, "Unknown component."),
         };
         _controller.Write($"Auto recovery {component} attempt {decision.Attempt} {(result.Succeeded ? "completed" : "failed")}: {result.Message}");

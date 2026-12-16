@@ -19,11 +19,8 @@ $window.DataContext = [pscustomobject]@{
     OverallStatusBrush = [System.Windows.Media.Brushes]::SeaGreen
     LastError = 'None'
     DevCodex = [DevCodex.Desktop.ComponentStatus]::new([DevCodex.Desktop.ManagedComponent]::DevCodex, 'DevCodex', 'D')
-    Tunnel = [DevCodex.Desktop.ComponentStatus]::new([DevCodex.Desktop.ManagedComponent]::Tunnel, 'Secure MCP Tunnel', '↗')
-    Mobile = [DevCodex.Desktop.ComponentStatus]::new([DevCodex.Desktop.ManagedComponent]::Mobile, 'Codex Mobile', 'C')
-    Frpc = [DevCodex.Desktop.ComponentStatus]::new([DevCodex.Desktop.ManagedComponent]::Frpc, 'FRPC', 'F')
-}
-foreach ($name in @('DevCodex', 'Mobile', 'Frpc')) {
+    Tunnel = [DevCodex.Desktop.ComponentStatus]::new([DevCodex.Desktop.ManagedComponent]::Tunnel, 'Secure MCP Tunnel', '↗')}
+foreach ($name in @('DevCodex')) {
     $window.DataContext.$name.ProcessState = [DevCodex.Desktop.ComponentProcessState]::Running
     $window.DataContext.$name.ServiceState = [DevCodex.Desktop.ComponentServiceState]::Healthy
 }

@@ -38,18 +38,8 @@ npx @waishnav/devspace config set publicBaseUrl https://devspace.example.com
 | `DEVSPACE_OAUTH_OWNER_TOKEN` | Owner password for OAuth approval. Must be at least 16 characters. |
 | `DEVSPACE_WORKTREE_ROOT` | Directory for managed Git worktrees. Defaults to `~/.devspace/worktrees`. |
 | `DEVSPACE_STATE_DIR` | Directory for SQLite state. Defaults to `~/.local/share/devspace`. |
-| `DEVSPACE_CODEX_MOBILE_URL` | Loopback Codex Mobile origin used by the Codex bridge and default Codex subagent provider. Defaults to `http://127.0.0.1:5900`. Non-loopback URLs are rejected. |
-| `DEVSPACE_STANDALONE_CODEX_PROVIDER` | Set to `1` to explicitly give Codex subagents their own `codex app-server`. Default: reuse Mobile's existing App Server. `CODEX_COMMAND` applies only to the standalone provider. |
-
-The Codex bridge requires Codex Mobile to be running. DevSpace does not start a
-fallback Codex App Server when the bridge is unavailable, so workspace tools
-remain usable without accidentally creating a second App Server process.
-
-Codex subagents use independent threads on the same Mobile backend, preserving
-their model, reasoning effort, workspace and write permissions. The local agent
-daemon is created on demand. Its idle cleanup releases only the DevSpace client;
-it never shuts down Mobile's shared App Server. Other providers are started only
-when explicitly selected for an agent task.
+|
+Codex subagents use the host's `codex` executable, or `CODEX_COMMAND` when set. The local agent daemon creates the selected provider on demand and releases it when idle. Other providers are started only when explicitly selected for an agent task.
 
 ## Native Artifact Download
 
@@ -107,7 +97,7 @@ MCP clients discover metadata from:
 
 | Value | Behavior |
 | --- | --- |
-| `readonly` | Exposes workspace inspection tools (`open_workspace`, `read`, `grep`, `glob`, `ls`), change review, and the Codex bridge tools. It does not expose file mutation or shell tools; use `codex_dispatch` with an explicit target and mode to ask Codex Mobile to start, queue, or steer work. |
+| `readonly` | Exposes workspace inspection tools (`open_workspace`, `read`, `grep`, `glob`, `ls`) and change review. It does not expose file mutation or shell tools. |
 | `minimal` | Default. Exposes `open_workspace`, `read`, `write`, `edit`, and `bash`. Clients use `bash` with tools such as `rg`, `find`, and `ls` for inspection. |
 | `full` | Exposes the minimal tools plus dedicated `grep`, `glob`, and `ls` tools. |
 | `codex` | Experimental Codex-style surface. Exposes `open_workspace`, `read`, `grep`, `glob`, `ls`, `apply_patch`, `exec_command`, and `write_stdin`. Read-only discovery uses dedicated workspace tools; existing `write`, `edit`, and `bash` tools remain hidden. |
@@ -116,6 +106,12 @@ MCP clients discover metadata from:
 `DEVSPACE_TOOL_MODE` is unset: `1` selects `minimal` and `0` selects `full`.
 The `codex` mode must be selected through `DEVSPACE_TOOL_MODE` and always uses
 its fixed short tool names regardless of `DEVSPACE_TOOL_NAMING`.
+
+All tool modes include `codex_list_threads`, `codex_read_thread`, and
+`codex_turn_status`. Modes other than `readonly` also include
+`codex_dispatch` and `codex_interrupt`. Sending a prompt requires an
+allowed working directory and uses the native Codex permissions. See
+[Read Codex conversations through Orbis](chatgpt-coding-workflow.md#read-codex-conversations-through-orbis).
 
 Codex-mode commands run without a PTY by default. Set `tty: true` on
 `exec_command` for interactive terminal programs. PTY support uses the optional

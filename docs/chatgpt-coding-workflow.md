@@ -164,40 +164,7 @@ such as `rg`, `find`, and `ls` for search and directory inspection.
 
 Use `DEVSPACE_TOOL_MODE=full` to restore dedicated search and directory tools.
 
-For a read-only ChatGPT surface that delegates all file changes to the matched
-Codex Mobile thread, use `DEVSPACE_TOOL_MODE=readonly`. This exposes
-workspace inspection, change review, and the Codex bridge tools, but hides
-`write`, `edit`, `apply_patch`, `bash`, `exec_command`, and `write_stdin`.
-
-The Codex bridge tools are available in every tool mode:
-
-- `codex_list_threads` lists native Codex threads globally or with an exact cwd
-  filter. It uses one native list request and does not fan out into status reads.
-- `codex_read_thread` reads recent meaningful user and agent messages from one
-  explicit thread ID while omitting internal reasoning and tool events.
-- `codex_dispatch` is the single message entrypoint. It explicitly targets a new
-  thread by `workspaceId` or authorized cwd, or an existing `threadId`, and
-  explicitly selects `start`, `queue`, or `steer`. New threads support `start`
-  only, and no mode silently falls back to another mode.
-- `codex_turn_status` returns factual state for an exact turn, or the active,
-  queued, or latest real turn when `turnId` is omitted.
-- `codex_interrupt` interrupts an exact active `threadId` + `turnId` pair. It
-  rejects historical, missing, or cross-thread turns.
-
-Codex Mobile remains the owner of native threads, turns, its existing ordered
-queue, permission presets, approvals, and execution state. DevSpace does not add
-an autonomous supervisor, auto-continue work, auto-steer a turn, or approve
-requests. The host decides which explicit operation to call from user intent.
-
-Set `DEVSPACE_CODEX_MOBILE_URL` when Codex Mobile does not use the default
-`http://127.0.0.1:5900` origin. Only loopback HTTP(S) URLs are accepted. If
-Codex Mobile is unavailable, Codex bridge tools fail clearly while normal
-workspace tools continue to work; DevSpace never starts a second App Server.
-
-An exact cwd returned by the current Codex `thread/list` response may be opened
-as a checkout workspace even when it is outside configured allowed roots. This
-trust applies only to that exact directory: it does not allow its parent,
-children, user home, or drive root, and it is never persisted to Allowed Roots.
+For a read-only ChatGPT surface, use `DEVSPACE_TOOL_MODE=readonly`. This exposes workspace inspection and change review while hiding file mutation and shell tools.
 
 The experimental Codex-style surface is enabled with
 `DEVSPACE_TOOL_MODE=codex`. It exposes:
@@ -217,6 +184,51 @@ and `ls` for read-only discovery instead of routing those operations through
 still running after its yield window. Use `write_stdin` to poll it, send input,
 resize a PTY, or send Ctrl-C. Set `tty: true` only for commands that need a
 terminal.
+
+## Read Codex conversations through Orbis
+
+Open Codex Desktop with Orbis integration enabled. Use `codex_list_threads`
+with `query` when you know part of a conversation title (for example, `"波长扫描"`).
+It matches fragments of stored titles, not message text or project names. Without a
+query, it lists recently updated conversations, newest first. Combine
+`query` with an exact `cwd` if you know the directory. If `hasMore` is true,
+use a more specific title fragment or directory.
+
+The list marks which threads are currently loaded in Desktop; the shared
+history can also contain terminal sessions. Pass a listed `threadId` to
+`codex_read_thread` to read the user and Codex messages from the latest two
+turns by default. Use `open_workspace` separately if you need project files.
+
+DevSpace discovers the running Desktop backend from
+`~/.orbis/codex-desktop-endpoint.json`. If Orbis uses a custom state directory,
+give DevSpace the same `ORBIS_HOST_STATE_DIR` or set
+`ORBIS_CODEX_DESKTOP_ENDPOINT` to the descriptor file. If Orbis is not connected
+to Desktop, open Desktop through Orbis and retry. These inspection tools
+neither start another Codex process nor resume a thread.
+
+## Send or stop work in Codex
+
+Use `codex_turn_status` with a `threadId` to check the latest turn. Add a
+`turnId` to check that exact turn, including after a request to interrupt it.
+
+If the user confirms the prompt and where to send it, use `codex_dispatch`
+with one of these targets:
+
+- `{ "type": "new", "cwd": "<absolute directory>" }` starts a conversation.
+- `{ "type": "thread", "threadId": "…" }` sends to an existing conversation.
+  Codex starts a turn if idle or appends the input if it is already running.
+- `{ "type": "turn", "threadId": "…", "turnId": "…" }` appends input only
+  while that exact turn is still active.
+
+Sending requires an existing working directory under the allowed roots.
+DevSpace does not override Codex model or permission settings. Handle any approval in
+Codex Desktop or Orbis; DevSpace does not queue messages or answer approvals.
+
+Use `codex_interrupt` only when asked to stop an exact active turn. Its
+acknowledgement confirms the cancellation request; use `codex_turn_status`
+for the final state. If a mutation returns an unconfirmed outcome, check the
+conversation before repeating it. The send and interrupt tools are unavailable
+in `readonly` mode.
 
 ## Show Changes
 

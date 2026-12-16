@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace DevCodex.Desktop;
 
@@ -12,17 +11,13 @@ public sealed class DesktopSettings
     public string ManagedRoot { get; set; } = AppDiscovery.FindManagedRoot() ?? "";
     public string DevCodexRoot { get; set; } = AppDiscovery.FindDevCodexRoot();
     public string NodeExecutable { get; set; } = AppDiscovery.FindNode();
-    public string CodexExecutable { get; set; } = AppDiscovery.FindCodexExecutable();
     public string DevspaceConfigDirectory { get; set; } = AppDiscovery.FindDevspaceConfigDirectory();
     public string DevspaceStateDirectory { get; set; } = AppDiscovery.FindDevspaceStateDirectory();
     public string TunnelExecutable { get; set; } = AppDiscovery.FindTunnelExecutable();
     public string TunnelConfigDirectory { get; set; } = AppDiscovery.FindTunnelConfigDirectory();
-    public string MobileEntry { get; set; } = AppDiscovery.FindMobileEntry();
-    public string FrpcExecutable { get; set; } = AppDiscovery.FindFrpcExecutable();
-    public string FrpcConfig { get; set; } = AppDiscovery.FindFrpcConfig();
     public string LogDirectory { get; set; } = AppDiscovery.FindLogDirectory();
     public bool StartWithWindows { get; set; }
-    public bool StartRemoteMcp { get; set; }
+    public bool StartRemoteMcp { get; set; } = true;
 }
 
 public static class SystemProxyResolver
@@ -138,8 +133,6 @@ public sealed class SecretStore
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
 }
 
-public sealed record FrpcValues(string Server, int Port, string Token, int RemotePort);
-
 public sealed class BackendConfigService
 {
     public DesktopSettings Settings { get; }
@@ -163,24 +156,7 @@ public sealed class BackendConfigService
     }
     public string LoadTunnelId() => File.Exists(TunnelIdPath) ? File.ReadAllText(TunnelIdPath).Trim() : "";
     public string? GetTunnelApiKey() => Secrets.Get("TunnelApiKey") ?? (File.Exists(TunnelApiKeyPath) ? File.ReadAllText(TunnelApiKeyPath).Trim() : null);
-    public string? GetMobilePassword() => Secrets.Get("MobilePassword");
-
-    public FrpcValues LoadFrpc()
-    {
-        var text = File.Exists(Settings.FrpcConfig) ? File.ReadAllText(Settings.FrpcConfig) : "";
-        var block = ProxyBlock(text, "codex-windows");
-        return new(Match(text, "serverAddr"), IntMatch(text, "serverPort", 7000), Match(text, "auth.token"), IntMatch(block, "remotePort", 15900));
-    }
-    public void ImportLegacySecretsIfNeeded()
-    {
-        if (Secrets.Get("MobilePassword") is not null) return;
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "CodexRemote", "secrets.ps1");
-        if (!File.Exists(path)) return;
-        var match = Regex.Match(File.ReadAllText(path), "(?m)^\\s*\\$CodexAppPassword\\s*=\\s*['\"]([^'\"]+)['\"]");
-        if (match.Success) Secrets.Set("MobilePassword", match.Groups[1].Value);
-    }
-
-    public void Save(string[] roots, string tunnelId, string? apiKey, string? mobilePassword, FrpcValues frpc)
+    public void Save(string[] roots, string tunnelId, string? apiKey)
     {
         var root = File.Exists(DevspaceConfigPath) ? JsonNode.Parse(File.ReadAllText(DevspaceConfigPath))?.AsObject() ?? new JsonObject() : new JsonObject();
         root["host"] = "127.0.0.1"; root["port"] = 7676;
@@ -190,30 +166,6 @@ public sealed class BackendConfigService
         Directory.CreateDirectory(Settings.TunnelConfigDirectory);
         File.WriteAllText(TunnelIdPath, tunnelId.Trim());
         if (!string.IsNullOrWhiteSpace(apiKey)) { Secrets.Set("TunnelApiKey", apiKey); File.WriteAllText(TunnelApiKeyPath, apiKey.Trim()); }
-        if (!string.IsNullOrWhiteSpace(mobilePassword)) Secrets.Set("MobilePassword", mobilePassword);
-        SaveFrpc(frpc);
-    }
-    private void SaveFrpc(FrpcValues values)
-    {
-        var text = File.ReadAllText(Settings.FrpcConfig);
-        text = Replace(text, "serverAddr", $"\"{values.Server}\"");
-        text = Replace(text, "serverPort", values.Port.ToString());
-        text = Replace(text, "auth.token", $"\"{values.Token}\"");
-        var block = ProxyBlock(text, "codex-windows");
-        text = text.Replace(block, Replace(block, "remotePort", values.RemotePort.ToString()), StringComparison.Ordinal);
-        File.WriteAllText(Settings.FrpcConfig, text);
-    }
-    private static string Replace(string text, string key, string value) => Regex.Replace(text, $"(?m)^\\s*{Regex.Escape(key)}\\s*=.*$", $"{key} = {value}", RegexOptions.None, TimeSpan.FromSeconds(1));
-    private static string Match(string text, string key)
-    {
-        var match = Regex.Match(text, $"(?m)^\\s*{Regex.Escape(key)}\\s*=\\s*(?:\"([^\"]*)\"|(\\d+))");
-        return match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
-    }
-    private static int IntMatch(string text, string key, int fallback) => int.TryParse(Match(text, key), out var value) ? value : fallback;
-    private static string ProxyBlock(string text, string name)
-    {
-        var match = Regex.Match(text, $"(?ms)^\\[\\[proxies\\]\\]\\s*\\r?\\nname\\s*=\\s*\"{Regex.Escape(name)}\".*?(?=^\\[\\[proxies\\]\\]|\\z)");
-        return match.Success ? match.Value : "";
     }
 }
 
@@ -242,21 +194,6 @@ internal static class AppDiscovery
         return @"D:\Microsoft VS Code\devcodex";
     }
     public static string FindNode() => FindManagedRoot() is { } root ? Path.Combine(root, "runtime", "node", "node.exe") : File.Exists(@"D:\Program Files\nodejs\node.exe") ? @"D:\Program Files\nodejs\node.exe" : "node.exe";
-    public static string FindCodexExecutable()
-    {
-        var overridePath = Environment.GetEnvironmentVariable("CODEXUI_CODEX_COMMAND");
-        if (!string.IsNullOrWhiteSpace(overridePath) && File.Exists(overridePath)) return overridePath;
-
-        var localPath = @"D:\Program Files\nodejs\node_global\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe";
-        if (File.Exists(localPath)) return localPath;
-
-        return FindManagedRoot() is { } root
-            ? Path.Combine(root, "runtime", "codex", "codex.exe")
-            : localPath;
-    }
-    public static string FindMobileEntry() => FindManagedRoot() is { } root ? Path.Combine(root, "components", "codex-mobile", "node_modules", "codexapp", "dist-cli", "index.js") : Path.Combine(Directory.GetParent(FindDevCodexRoot())?.FullName ?? @"D:\Microsoft VS Code", "codex-mobile", "dist-cli", "index.js");
-    public static string FindFrpcExecutable() => FindManagedRoot() is { } root ? Path.Combine(root, "components", "frpc", "frpc.exe") : @"C:\ProgramData\frp-codex\frpc.exe";
-    public static string FindFrpcConfig() => FindManagedRoot() is { } root ? Path.Combine(root, "data", "frpc", "frpc.toml") : @"C:\ProgramData\frp-codex\frpc.toml";
     public static string FindTunnelExecutable()
     {
         if (FindManagedRoot() is { } managed) return Path.Combine(managed, "components", "tunnel", "tunnel-client.exe");

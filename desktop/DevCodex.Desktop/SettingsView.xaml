@@ -36,31 +36,13 @@
                     </Grid>
                 </Border>
 
-                <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,14">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <StackPanel><TextBlock Text="Codex Mobile" FontSize="14" FontWeight="SemiBold" /><TextBlock Text="Remote app access" FontSize="11" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" /></StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Text="Access password" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><local:SecretField x:Name="MobilePassword" Margin="0,7,0,0" />
-                            <TextBlock Text="Use the eye button to inspect the saved password · 127.0.0.1:5900 · strict port" FontSize="10.5" Foreground="#A1A1AA" Margin="0,7,0,0" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
 
-                <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,14">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <StackPanel><TextBlock Text="FRPC" FontSize="14" FontWeight="SemiBold" /><TextBlock Text="Public relay" FontSize="11" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" /></StackPanel>
-                        <Grid Grid.Column="1"><Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="105" /></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                            <StackPanel><TextBlock Text="FRPS Server" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="FrpsServer" Margin="0,7,10,12" /></StackPanel>
-                            <StackPanel Grid.Column="1"><TextBlock Text="Port" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="FrpsPort" Margin="0,7,0,12" /></StackPanel>
-                            <StackPanel Grid.Row="1"><TextBlock Text="Token" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><local:SecretField x:Name="FrpToken" Margin="0,7,10,0" /></StackPanel>
-                            <StackPanel Grid.Row="1" Grid.Column="1"><TextBlock Text="Remote port" FontSize="11.5" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="RemotePort" Margin="0,7,0,0" /></StackPanel>
-                        </Grid>
-                    </Grid>
-                </Border>
+
+
 
                 <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="20">
                     <StackPanel><CheckBox x:Name="StartWithWindows" Content="Start with Windows" FontWeight="SemiBold" /><TextBlock Text="Launch the tray controller after user sign-in." FontSize="11" Foreground="{StaticResource SecondaryText}" Margin="22,4,0,14" />
-                        <Expander Header="Advanced executable paths" Foreground="{StaticResource PrimaryText}"><StackPanel Margin="0,12,0,0"><TextBlock Text="Managed root" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="ManagedRoot" Margin="0,5,0,9" /><TextBlock Text="Node" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="NodePath" Margin="0,5,0,9" /><TextBlock Text="Codex CLI" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="CodexPath" Margin="0,5,0,9" /><TextBlock Text="DevCodex root" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="DevRoot" Margin="0,5,0,9" /><TextBlock Text="DevCodex config directory" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="DevConfig" Margin="0,5,0,9" /><TextBlock Text="Tunnel executable" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="TunnelExe" Margin="0,5,0,9" /><TextBlock Text="Tunnel config directory" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="TunnelConfig" Margin="0,5,0,9" /><TextBlock Text="Mobile entry" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="MobileEntry" Margin="0,5,0,9" /><TextBlock Text="FRPC executable" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="FrpcExe" Margin="0,5,0,9" /><TextBlock Text="FRPC config" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="FrpcConfig" Margin="0,5,0,0" /></StackPanel></Expander>
+                        <Expander Header="Advanced executable paths" Foreground="{StaticResource PrimaryText}"><StackPanel Margin="0,12,0,0"><TextBlock Text="Managed root" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="ManagedRoot" Margin="0,5,0,9" /><TextBlock Text="Node" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="NodePath" Margin="0,5,0,9" /><TextBlock Text="DevCodex root" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="DevRoot" Margin="0,5,0,9" /><TextBlock Text="DevCodex config directory" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="DevConfig" Margin="0,5,0,9" /><TextBlock Text="Tunnel executable" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="TunnelExe" Margin="0,5,0,9" /><TextBlock Text="Tunnel config directory" FontSize="11" Foreground="{StaticResource SecondaryText}" /><TextBox x:Name="TunnelConfig" Margin="0,5,0,9" /></StackPanel></Expander>
                     </StackPanel>
                 </Border>
             </StackPanel>

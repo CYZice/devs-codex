@@ -78,22 +78,14 @@ provider: copilot
 Unsupported or custom providers are rejected. DevSpace maps providers to their
 native integration:
 
-- `codex`: Codex Mobile's existing App Server over loopback HTTP
+- `codex`: the host Codex CLI and its app-server interface
 - `claude`: Claude Code SDK
 - `opencode`: OpenCode SDK
 - `pi`: the installed Pi coding-agent SDK, one in-process session per DevSpace agent
 - `cursor`: ACP
 - `copilot`: ACP
 
-Start Codex Mobile before using the default Codex provider. It uses the same
-`DEVSPACE_CODEX_MOBILE_URL` as the MCP Codex bridge, defaulting to
-`http://127.0.0.1:5900`. Mobile owns the executable and login. An unavailable
-Mobile backend produces an error without starting another Codex process.
-
-For deliberately isolated execution, set `DEVSPACE_STANDALONE_CODEX_PROVIDER=1`.
-That provider resolves the host's `codex` command, or `CODEX_COMMAND`, and uses
-the host's login. OpenCode, Cursor, and Copilot runtimes are started and reused
-by the daemon internally, while Pi is embedded through its Node SDK.
+The Codex provider resolves the host's `codex` command, or `CODEX_COMMAND` when set, and verifies app-server support on first use. OpenCode, Cursor, and Copilot runtimes are started and reused by the daemon internally, while Pi is embedded through its Node SDK.
 
 ### `model`
 
